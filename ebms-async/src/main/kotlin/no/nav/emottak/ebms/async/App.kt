@@ -40,9 +40,7 @@ import no.nav.emottak.ebms.async.kafka.consumer.startEbmsOutPayloadReceiver
 import no.nav.emottak.ebms.async.kafka.consumer.startPayloadReceiver
 import no.nav.emottak.ebms.async.kafka.consumer.startSignalReceiver
 import no.nav.emottak.ebms.async.kafka.producer.EbmsMessageProducer
-import no.nav.emottak.ebms.async.leadership.LeaderForwarder
 import no.nav.emottak.ebms.async.leadership.Leadership
-import no.nav.emottak.ebms.async.leadership.createLeaderForwarder
 import no.nav.emottak.ebms.async.leadership.createLeadership
 import no.nav.emottak.ebms.async.persistence.Database
 import no.nav.emottak.ebms.async.persistence.ebmsDbConfig
@@ -170,7 +168,6 @@ fun main() = SuspendApp {
 
     val pauseRetryErrorsTimerFlag = PauseRetryErrorsTimerFlag()
     val leadership = createLeadership(appMicrometerRegistry)
-    val leaderForwarder = createLeaderForwarder(leadership)
 
     try {
         result {
@@ -227,8 +224,7 @@ fun main() = SuspendApp {
                             payloadMessageService = payloadMessageService,
                             pauseRetryErrorsTimerFlag = pauseRetryErrorsTimerFlag,
                             messagePendingAckRepository = messagePendingAckRepository,
-                            appMicrometerRegistry = appMicrometerRegistry,
-                            leaderForwarder = leaderForwarder
+                            appMicrometerRegistry = appMicrometerRegistry
                         )
                     }
                 ).also { it.engineConfig.maxChunkSize = 100000 }
@@ -243,7 +239,6 @@ fun main() = SuspendApp {
                 }
             }
     } finally {
-        leaderForwarder?.close()
         leadership.close()
         failedMessageQueue.close()
         ebmsSignalProducer.close()
@@ -467,8 +462,7 @@ fun Application.ebmsProviderModule(
     payloadMessageService: PayloadMessageService,
     pauseRetryErrorsTimerFlag: PauseRetryErrorsTimerFlag,
     messagePendingAckRepository: MessagePendingAckRepository,
-    appMicrometerRegistry: PrometheusMeterRegistry,
-    leaderForwarder: LeaderForwarder? = null
+    appMicrometerRegistry: PrometheusMeterRegistry
 ) {
     installMicrometerRegistry(appMicrometerRegistry)
     installContentNegotiation()
@@ -482,8 +476,8 @@ fun Application.ebmsProviderModule(
         redeliverToSendIn()
         forceRetryMessageIn(retryService)
         forceRetryMessageOut(retryService)
-        retryErrorsIncoming(retryService, messageFilterService, leaderForwarder)
-        retryErrorsOutgoing(retryService, payloadMessageService, leaderForwarder)
+        retryErrorsIncoming(retryService, messageFilterService)
+        retryErrorsOutgoing(retryService, payloadMessageService)
         rerunIncoming(retryService, messageFilterService)
         rerunOutgoing(retryService, payloadMessageService)
         rerunOutgoingInterval(retryService, payloadMessageService)

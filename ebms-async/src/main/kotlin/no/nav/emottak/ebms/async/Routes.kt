@@ -19,14 +19,12 @@ import no.nav.emottak.ebms.async.kafka.consumer.REASON_FORCED_RETRY
 import no.nav.emottak.ebms.async.kafka.consumer.getRecord
 import no.nav.emottak.ebms.async.kafka.consumer.repeatRecord
 import no.nav.emottak.ebms.async.leadership.BackgroundJobUnavailable
-import no.nav.emottak.ebms.async.leadership.LeaderForwarder
 import no.nav.emottak.ebms.async.persistence.repository.MessagePendingAckRepository
 import no.nav.emottak.ebms.async.persistence.repository.PayloadRepository
 import no.nav.emottak.ebms.async.processing.MessageFilterService
 import no.nav.emottak.ebms.async.processing.PayloadMessageService
 import no.nav.emottak.ebms.async.processing.RetryService
 import no.nav.emottak.ebms.async.util.EventRegistrationService
-import no.nav.emottak.message.model.Direction
 import no.nav.emottak.utils.kafka.model.EventType
 import no.nav.emottak.utils.serialization.toEventDataJson
 import java.time.Instant
@@ -156,8 +154,7 @@ fun Route.unacknowledge(
 
 fun Routing.retryErrorsIncoming(
     retryService: RetryService,
-    messageFilterService: MessageFilterService,
-    leaderForwarder: LeaderForwarder? = null
+    messageFilterService: MessageFilterService
 ): Route =
     get("/api/retry/incoming/limit/{$RETRY_LIMIT}") {
         if (!config().kafkaErrorQueue.active) {
@@ -165,7 +162,6 @@ fun Routing.retryErrorsIncoming(
             return@get
         }
         val limit = call.retryBatchLimit() ?: return@get
-        if (leaderForwarder?.forwardIfFollower(call, Direction.IN, limit) == true) return@get
         try {
             retryService.consumeRetryQueueIncoming(limit, messageFilterService::filterMessage)
         } catch (e: BackgroundJobUnavailable) {
@@ -180,8 +176,7 @@ fun Routing.retryErrorsIncoming(
 
 fun Routing.retryErrorsOutgoing(
     retryService: RetryService,
-    payloadMessageService: PayloadMessageService,
-    leaderForwarder: LeaderForwarder? = null
+    payloadMessageService: PayloadMessageService
 ): Route =
     get("/api/retry/outgoing/limit/{$RETRY_LIMIT}") {
         if (!config().kafkaErrorQueueOut.active) {
@@ -189,7 +184,6 @@ fun Routing.retryErrorsOutgoing(
             return@get
         }
         val limit = call.retryBatchLimit() ?: return@get
-        if (leaderForwarder?.forwardIfFollower(call, Direction.OUT, limit) == true) return@get
         try {
             retryService.consumeRetryQueueOutgoing(limit, makeOutRetryProcessor(payloadMessageService))
         } catch (e: BackgroundJobUnavailable) {
