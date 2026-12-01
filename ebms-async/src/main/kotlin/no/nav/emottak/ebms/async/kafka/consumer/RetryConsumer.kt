@@ -162,7 +162,7 @@ class RetryConsumer(
             }
             resumePositions.putAll(fetchedPositions)
         } catch (e: CancellationException) {
-            batch.result.cancel(e)
+            batch.result.completeExceptionally(BackgroundJobUnavailable("Retry consumer stopped for $topic; uncommitted records may replay"))
             throw e
         } catch (e: KafkaException) {
             batch.result.completeExceptionally(e)
