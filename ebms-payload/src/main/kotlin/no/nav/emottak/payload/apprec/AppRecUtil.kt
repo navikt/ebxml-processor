@@ -11,6 +11,7 @@ import no.kith.xmlstds.msghead._2006_05_24.HealthcareProfessional
 import no.kith.xmlstds.msghead._2006_05_24.Ident
 import no.kith.xmlstds.msghead._2006_05_24.MsgHead
 import no.kith.xmlstds.msghead._2006_05_24.MsgInfo
+import no.kith.xmlstds.msghead._2006_05_24.Organisation
 import no.nav.emottak.payload.apprec.message.AppRecErrorCode
 import no.nav.emottak.util.toXMLGregorianCalendar
 import org.apache.commons.lang3.StringUtils
@@ -24,10 +25,6 @@ private const val VERSION_1_0 = "1.0 2004-11-21"
 
 private const val APPREC = "APPREC"
 private const val APPLIKASJONSKVITTERING = "Applikasjonskvittering"
-
-private const val NAV = "NAV"
-private const val NAV_HERID = "79768"
-private const val NAV_ORGNO = "889640782"
 
 private const val DEPT_NAME = "Elektronisk mottak"
 
@@ -53,7 +50,7 @@ private fun createBaseApprec(msgHead: MsgHead): AppRec = objectFactory.createApp
     apprec.msgType = createCS(APPREC, APPLIKASJONSKVITTERING)
     apprec.originalMsgId = createOriginalMessageId(msgHead.msgInfo)
     apprec.receiver = createReceiver(msgHead.msgInfo)
-    apprec.sender = createSender()
+    apprec.sender = createSender(msgHead.msgInfo)
 }
 
 private fun createApprecError(errorCode: AppRecErrorCode, detaljertFeil: String? = null): CV = objectFactory.createCV().also {
@@ -63,31 +60,44 @@ private fun createApprecError(errorCode: AppRecErrorCode, detaljertFeil: String?
     it.ot = detaljertFeil
 }
 
-private fun createReceiver(msgInfo: MsgInfo): Receiver = objectFactory.createAppRecReceiver().also {
-    val org = msgInfo.sender.organisation
-    val name = org.organisationName
-    val ident = org.ident.getPreferredIdent()
-    it.hcp = createHealthCareProfessional(ident.id, name, OrgUnit.valueOf(ident.typeId.v), org.healthcareProfessional)
+private fun createReceiver(msgInfo: MsgInfo): Receiver = objectFactory.createAppRecReceiver().apply {
+    hcp = createHealthCareProfessional(msgInfo.sender.organisation)
+}
+
+private fun createHealthCareProfessional(org: Organisation): HCP {
+    val herIdent = org.ident.firstOrNull { it.typeId.v == OrgUnit.HER.name }
+    val enhIdent = org.ident.firstOrNull { it.typeId.v == OrgUnit.ENH.name }
+    val ident = herIdent ?: enhIdent ?: org.ident.getPreferredIdent()
+    return createHealthCareProfessional(ident.id, org.organisationName, OrgUnit.valueOf(ident.typeId.v), org.healthcareProfessional).apply {
+        if (herIdent != null && enhIdent != null) {
+            inst.additionalId.add(
+                objectFactory.createAdditionalId().also { additionalId ->
+                    additionalId.id = enhIdent.id
+                    additionalId.type = createCS(OrgUnit.ENH.name, OrgUnit.ENH.description)
+                }
+            )
+        }
+    }
 }
 
 private fun createHealthCareProfessional(id: String, name: String, orgUnit: OrgUnit, healthcareProfessional: HealthcareProfessional? = null): HCP =
-    objectFactory.createHCP().also {
-        it.inst = objectFactory.createInst().also { inst ->
-            inst.id = id
-            inst.name = name
-            inst.typeId = createCS(orgUnit.name, orgUnit.description)
+    objectFactory.createHCP().apply {
+        inst = objectFactory.createInst().apply {
+            this.id = id
+            this.name = name
+            this.typeId = createCS(orgUnit.name, orgUnit.description)
             if (healthcareProfessional != null) {
-                inst.hcPerson.add(createHCPerson(healthcareProfessional))
+                hcPerson.add(createHCPerson(healthcareProfessional))
             }
         }
     }
 
 private fun createHCPerson(healthcareProfessional: HealthcareProfessional): HCPerson =
-    objectFactory.createHCPerson().also {
+    objectFactory.createHCPerson().apply {
         val ident: Ident = healthcareProfessional.ident.getPreferredIdent()
-        it.id = ident.id
-        it.typeId = createCS(ident.typeId.v)
-        it.name = StringUtils.normalizeSpace(
+        id = ident.id
+        typeId = createCS(ident.typeId.v)
+        name = StringUtils.normalizeSpace(
             StringUtils.join(
                 listOf(
                     healthcareProfessional.givenName,
@@ -99,10 +109,10 @@ private fun createHCPerson(healthcareProfessional: HealthcareProfessional): HCPe
         )
     }
 
-private fun createSender(): AppRec.Sender =
-    objectFactory.createAppRecSender().also { sender ->
-        sender.hcp = createHealthCareProfessional(NAV_ORGNO, NAV, OrgUnit.ENH).also { hcp ->
-            hcp.inst.dept.add(objectFactory.createDept().also { it.name = DEPT_NAME })
+private fun createSender(msgInfo: MsgInfo): AppRec.Sender =
+    objectFactory.createAppRecSender().apply {
+        hcp = createHealthCareProfessional(msgInfo.receiver.organisation).apply {
+            inst.dept.add(objectFactory.createDept().apply { name = DEPT_NAME })
         }
     }
 
