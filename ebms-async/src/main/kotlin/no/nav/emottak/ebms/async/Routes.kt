@@ -13,12 +13,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import no.nav.emottak.ebms.StatusResponse
 import no.nav.emottak.ebms.async.configuration.config
 import no.nav.emottak.ebms.async.kafka.consumer.REASON_FORCED_RETRY
 import no.nav.emottak.ebms.async.kafka.consumer.getRecord
 import no.nav.emottak.ebms.async.kafka.consumer.repeatRecord
 import no.nav.emottak.ebms.async.leadership.BackgroundJobUnavailable
+import no.nav.emottak.ebms.async.leadership.Leadership
 import no.nav.emottak.ebms.async.persistence.repository.MessagePendingAckRepository
 import no.nav.emottak.ebms.async.persistence.repository.PayloadRepository
 import no.nav.emottak.ebms.async.processing.MessageFilterService
@@ -37,6 +39,18 @@ private const val REFERENCE_ID = "referenceId"
 private const val RETRY_LIMIT = "retryLimit"
 private const val KAFKA_OFFSET = "offset"
 private const val MESSAGE_ID = "messageId"
+
+@Serializable
+data class LeaderStatus(val pod: String, val leader: String?, val isLeader: Boolean)
+
+fun Routing.leaderStatus(leadership: Leadership): Route = get("/internal/leader") {
+    val leader = leadership.leader.value
+    call.response.header(HttpHeaders.CacheControl, "no-store")
+    call.respond(
+        if (leader == null) HttpStatusCode.ServiceUnavailable else HttpStatusCode.OK,
+        LeaderStatus(leadership.podName, leader, leader == leadership.podName)
+    )
+}
 
 fun Route.getPayloads(
     payloadRepository: PayloadRepository,

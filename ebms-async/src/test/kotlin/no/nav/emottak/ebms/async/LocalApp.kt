@@ -222,7 +222,8 @@ fun main() = SuspendApp {
                         pauseRetryErrorsTimerFlag = pauseRetryErrorsTimerFlag,
                         payloadMessageService = payloadMessageService,
                         messagePendingAckRepository = messagePendingAckRepository,
-                        appMicrometerRegistry = appMicrometerRegistry
+                        appMicrometerRegistry = appMicrometerRegistry,
+                        leadership = leadership
                     )
                 }
             ).also { it.engineConfig.maxChunkSize = 100000 }

@@ -224,7 +224,8 @@ fun main() = SuspendApp {
                             payloadMessageService = payloadMessageService,
                             pauseRetryErrorsTimerFlag = pauseRetryErrorsTimerFlag,
                             messagePendingAckRepository = messagePendingAckRepository,
-                            appMicrometerRegistry = appMicrometerRegistry
+                            appMicrometerRegistry = appMicrometerRegistry,
+                            leadership = leadership
                         )
                     }
                 ).also { it.engineConfig.maxChunkSize = 100000 }
@@ -462,7 +463,8 @@ fun Application.ebmsProviderModule(
     payloadMessageService: PayloadMessageService,
     pauseRetryErrorsTimerFlag: PauseRetryErrorsTimerFlag,
     messagePendingAckRepository: MessagePendingAckRepository,
-    appMicrometerRegistry: PrometheusMeterRegistry
+    appMicrometerRegistry: PrometheusMeterRegistry,
+    leadership: Leadership
 ) {
     installMicrometerRegistry(appMicrometerRegistry)
     installContentNegotiation()
@@ -471,6 +473,7 @@ fun Application.ebmsProviderModule(
     routing {
         registerRootEndpoint()
         registerHealthEndpoints()
+        leaderStatus(leadership)
         registerPrometheusEndpoint(appMicrometerRegistry)
         registerNavCheckStatus()
         redeliverToSendIn()
