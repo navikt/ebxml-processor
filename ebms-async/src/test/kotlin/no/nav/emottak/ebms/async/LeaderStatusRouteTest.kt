@@ -12,8 +12,40 @@ import kotlinx.serialization.json.Json
 import no.nav.emottak.ebms.async.leadership.TestLeadership
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class LeaderStatusRouteTest {
+    @Test
+    fun `pause and resume reject followers and unknown leadership without changing state`() = testApplication {
+        val leadership = TestLeadership("pod-1", "pod-2")
+        val flag = PauseRetryErrorsTimerFlag()
+        application {
+            installContentNegotiation()
+            routing {
+                pauseRetries(flag, leadership)
+                resumeRetries(flag, leadership)
+            }
+        }
+
+        for (leader in listOf("pod-2", null)) {
+            leadership.leader.value = leader
+            for ((path, initial) in listOf("/api/pauseretry" to false, "/api/resumeretry" to true)) {
+                flag.paused = initial
+                val response = client.get(path)
+                assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+                assertTrue(response.bodyAsText().contains("Not leader"))
+                assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
+                assertEquals(initial, flag.paused)
+            }
+        }
+
+        leadership.leader.value = "pod-1"
+        assertEquals(HttpStatusCode.OK, client.get("/api/pauseretry").status)
+        assertEquals(true, flag.paused)
+        assertEquals(HttpStatusCode.OK, client.get("/api/resumeretry").status)
+        assertEquals(false, flag.paused)
+    }
+
     @Test
     fun `reports observed leader from any pod and clears unknown leadership`() = testApplication {
         val leadership = TestLeadership("pod-1", "pod-2")

@@ -345,18 +345,30 @@ fun Route.forceRetryMessageOut(
     }
 
 fun Route.pauseRetries(
-    pauseRetryErrorsTimerFlag: PauseRetryErrorsTimerFlag
+    pauseRetryErrorsTimerFlag: PauseRetryErrorsTimerFlag,
+    leadership: Leadership
 ): Route =
     get("/api/pauseretry") {
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        if (!leadership.isLeader) {
+            call.respond(HttpStatusCode.ServiceUnavailable, StatusResponse("Not leader"))
+            return@get
+        }
         pauseRetryErrorsTimerFlag.paused = true
         log.info("Pausing retry task.")
         call.respond(StatusResponse("Error retries are PAUSED"))
     }
 
 fun Route.resumeRetries(
-    pauseRetryErrorsTimerFlag: PauseRetryErrorsTimerFlag
+    pauseRetryErrorsTimerFlag: PauseRetryErrorsTimerFlag,
+    leadership: Leadership
 ): Route =
     get("/api/resumeretry") {
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        if (!leadership.isLeader) {
+            call.respond(HttpStatusCode.ServiceUnavailable, StatusResponse("Not leader"))
+            return@get
+        }
         pauseRetryErrorsTimerFlag.paused = false
         log.info("Resuming retry task.")
         call.respond(StatusResponse("Error retries are RESUMED"))
