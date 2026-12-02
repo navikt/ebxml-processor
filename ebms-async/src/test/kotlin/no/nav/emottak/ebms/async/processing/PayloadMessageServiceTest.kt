@@ -139,6 +139,42 @@ class PayloadMessageServiceTest {
     }
 
     @Test
+    fun `Retry of the same request after acknowledgment validation failure does not forward payload again`() = runBlocking {
+        initService()
+        val (payloadMessage, _, _) = setupMocks(PerMessageCharacteristicsType.ALWAYS, false)
+        val validationFailure = Exception("Acknowledgment validation failed")
+        var acknowledged = false
+        every { messageReceivedRepository.messageAcknowledged(payloadMessage) } answers {
+            acknowledged = true
+            payloadMessage.requestId
+        }
+        every { messageReceivedRepository.isAcknowledged(payloadMessage) } answers { acknowledged }
+        coEvery { eventRegistrationService.registerUnknownError(any(), any()) } just Runs
+        coEvery { cpaValidationService.validateOutgoingMessage(any()) } throws validationFailure
+
+        service.process(setupReceiverRecordWithoutRetryCountMock(), payloadMessage)
+
+        assertTrue(acknowledged)
+        coVerify(exactly = 1) { payloadMessageForwardingService.forwardMessageWithSyncResponse(payloadMessage) }
+        coVerify(exactly = 1) { retryService.incomingRetryEval(any(), payloadMessage, validationFailure, any()) }
+        coVerify(exactly = 0) { ebmsSignalProducer.publishMessage(any(), any(), any()) }
+
+        coEvery { cpaValidationService.validateOutgoingMessage(any()) } returns mockk(relaxed = true)
+
+        service.process(setupReceiverRecordWithRetryCountMock(retryCount = 1), payloadMessage)
+
+        coVerify(exactly = 2) { messageReceivedRepository.messageReceived(payloadMessage) }
+        coVerify(exactly = 2) { messageReceivedRepository.isAcknowledged(payloadMessage) }
+        coVerify(exactly = 2) { cpaValidationService.validateIncomingMessage(payloadMessage, true) }
+        coVerify(exactly = 2) { cpaValidationService.validateOutgoingMessage(any()) }
+        coVerify(exactly = 1) { processingService.processAsync(payloadMessage, any()) }
+        coVerify(exactly = 1) { payloadMessageForwardingService.forwardMessageWithSyncResponse(payloadMessage) }
+        coVerify(exactly = 1) { eventRegistrationService.registerMessageRetried(payloadMessage, 1) }
+        coVerify(exactly = 1) { retryService.incomingRetryEval(any(), payloadMessage, any(), any()) }
+        coVerify(exactly = 1) { ebmsSignalProducer.publishMessage(any(), any(), any()) }
+    }
+
+    @Test
     fun `process should bypass duplicate check and skip acknowledgment when forceSkipDuplicateCheck is true`() = runBlocking {
         initService()
         // isDuplicate=true simulates a message that would normally be rejected as a duplicate

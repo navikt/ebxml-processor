@@ -88,6 +88,27 @@ class MessageReceivedRepositoryTest {
     }
 
     @Test
+    fun `Repeated receipt of the same request preserves successful acknowledgment`() {
+        val originalMessage = createPayloadMessage()
+        val referenceId = Uuid.parse(originalMessage.requestId)
+
+        messageReceivedRepository.messageReceived(originalMessage)
+        Assertions.assertFalse(messageReceivedRepository.isAcknowledged(originalMessage))
+
+        messageReceivedRepository.messageAcknowledged(originalMessage)
+        val acknowledgedMessage = messageReceivedRepository.getByReferenceId(referenceId)!!
+
+        repeat(2) {
+            messageReceivedRepository.messageReceived(originalMessage)
+
+            val retriedMessage = messageReceivedRepository.getByReferenceId(referenceId)!!
+            Assertions.assertTrue(retriedMessage.acknowledged)
+            Assertions.assertTrue(messageReceivedRepository.isAcknowledged(originalMessage))
+            Assertions.assertEquals(acknowledgedMessage.receivedAt, retriedMessage.receivedAt)
+        }
+    }
+
+    @Test
     fun `Any acknowledged delivery marks matching deliveries as acknowledged despite failed retries`() {
         repeat(3) { acknowledgedIndex ->
             val originalMessage = createPayloadMessage()

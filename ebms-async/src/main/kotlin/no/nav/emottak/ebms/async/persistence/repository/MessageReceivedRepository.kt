@@ -24,7 +24,11 @@ class MessageReceivedRepository(private val database: Database) {
         transaction(database.db) {
             MessageReceivedTable.upsert(
                 MessageReceivedTable.referenceId,
-                onUpdateExclude = listOf(MessageReceivedTable.receivedAt)
+                onUpdateExclude = if (acknowledged) {
+                    listOf(MessageReceivedTable.receivedAt)
+                } else {
+                    listOf(MessageReceivedTable.receivedAt, MessageReceivedTable.acknowledged)
+                }
             ) {
                 it[referenceId] = Uuid.parse(ebmsPayloadMessage.requestId)
                 it[conversationId] = ebmsPayloadMessage.conversationId
