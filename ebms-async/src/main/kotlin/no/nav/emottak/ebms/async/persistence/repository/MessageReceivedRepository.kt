@@ -29,7 +29,7 @@ class MessageReceivedRepository(private val database: Database) {
                 it[refToMessageId] = ebmsPayloadMessage.refToMessageId
                 it[cpaId] = ebmsPayloadMessage.cpaId
                 it[senderRole] = ebmsPayloadMessage.addressing.from.role
-                it[senderId] = ebmsPayloadMessage.addressing.from.partyId.getPreferredPartyId().value
+                it[senderId] = ebmsPayloadMessage.addressing.from.partyId.getPreferredPartyId().value // TODO burde lagre type
                 it[receiverRole] = ebmsPayloadMessage.addressing.to.role
                 it[receiverId] = ebmsPayloadMessage.addressing.to.partyId.getPreferredPartyId().value
                 it[service] = ebmsPayloadMessage.addressing.service
@@ -61,7 +61,7 @@ class MessageReceivedRepository(private val database: Database) {
             .firstOrNull()
     }
 
-    fun isAcknowledged(ebmsPayloadMessage: PayloadMessage): Boolean? = transaction(database.db) {
+    fun isAcknowledged(ebmsPayloadMessage: PayloadMessage): Boolean = transaction(database.db) {
         MessageReceivedTable
             .select(MessageReceivedTable.acknowledged)
             .where {
@@ -69,8 +69,7 @@ class MessageReceivedRepository(private val database: Database) {
                     (MessageReceivedTable.messageId eq ebmsPayloadMessage.messageId) and
                     (MessageReceivedTable.cpaId eq ebmsPayloadMessage.cpaId)
             }
-            .map { it[MessageReceivedTable.acknowledged] }
-            .firstOrNull()
+            .any { it[MessageReceivedTable.acknowledged] }
     }
 
     private fun ResultRow.toMessageReceived() = MessageReceived(

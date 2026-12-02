@@ -40,7 +40,7 @@ import no.nav.emottak.cpa.persistence.PreferredSource
 import no.nav.emottak.cpa.persistence.gammel.PartnerRepository
 import no.nav.emottak.cpa.util.EventRegistrationServiceFake
 import no.nav.emottak.cpa.validation.AdresseregisterValidator
-import no.nav.emottak.message.model.Direction.IN
+import no.nav.emottak.message.model.Direction
 import no.nav.emottak.message.model.EmailAddress
 import no.nav.emottak.message.model.ErrorCode
 import no.nav.emottak.message.model.MessagingCharacteristicsRequest
@@ -194,6 +194,32 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
         assertEquals(1, validationResult.signalEmailAddress.size)
         assertEquals("mailto://mottak-qass@test-es.nav.no", validationResult.signalEmailAddress.first().emailAddress)
         assertTrue(validationResult.receiverEmailAddress.isEmpty()) // Channel-protokoll er HTTP
+    }
+
+    @Test
+    fun `Utgaende svar til mottaker med HTTP-kanal gir HTTP-endepunkt`() = cpaRepoTestApp {
+        val httpClient = createClient {
+            install(ContentNegotiation) {
+                jsonLenient()
+            }
+            installCpaRepoAuthentication()
+        }
+        val response = runValidateCpa(
+            httpClient,
+            Addressing(
+                Party(listOf(PartyId("HER", "8090595")), "Utleverer"),
+                Party(listOf(PartyId("HER", "79768")), "Frikortregister"),
+                "HarBorgerEgenandelFritak",
+                "Svar"
+            ),
+            "nav:qass:31162",
+            Direction.OUT
+        )
+
+        val validationResult = response.body<ValidationResult>()
+        assertTrue(validationResult.valid(), "Validering feilet: ${validationResult.error}")
+        assertEquals("http://foo.bar", validationResult.receiverHttpEndpoint)
+        assertTrue(validationResult.receiverEmailAddress.isEmpty())
     }
 
     @Test
@@ -957,9 +983,9 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
         return xmlMarshaller.unmarshal(testCpaString, CollaborationProtocolAgreement::class.java)
     }
 
-    private suspend fun runValidateCpa(httpClient: HttpClient, addressing: Addressing, cpaId: String): HttpResponse {
+    private suspend fun runValidateCpa(httpClient: HttpClient, addressing: Addressing, cpaId: String, direction: Direction = Direction.IN): HttpResponse {
         val validationRequest = ValidationRequest(
-            IN,
+            direction,
             "e17eb03e-9e43-43fb-874c-1fde9a28c308",
             "1234",
             cpaId = cpaId,

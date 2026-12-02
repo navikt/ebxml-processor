@@ -21,7 +21,7 @@
                 <ns:OrganisationName>NAV</ns:OrganisationName>
                 <ns:Ident>
                     <ns:Id>99999999</ns:Id>
-                    <ns:TypeId/>
+                    <ns:TypeId V="ENH" DN="Organisasjonsnummeret i Enhetsregister" S="2.16.578.1.12.4.1.1.9051"/>
                 </ns:Ident>
             </ns:Organisation>
         </ns:Receiver>
