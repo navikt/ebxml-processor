@@ -4,9 +4,9 @@ import kotlinx.serialization.Contextual
 import kotlinx.serialization.Serializable
 import no.nav.emottak.message.util.createUniqueMimeMessageId
 import no.nav.emottak.utils.common.model.Addressing
-import no.nav.emottak.utils.common.model.EbmsProcessing
 import no.nav.emottak.utils.common.model.Party
 import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.EndpointTypeType
+import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.PerMessageCharacteristicsType
 import org.oasis_open.committees.ebxml_msg.schema.msg_header_2_0.Description
 import org.oasis_open.committees.ebxml_msg.schema.msg_header_2_0.Error
 import org.oasis_open.committees.ebxml_msg.schema.msg_header_2_0.SeverityType
@@ -77,7 +77,6 @@ data class ValidationRequest(
 
 @Serializable
 data class ValidationResult(
-    val ebmsProcessing: EbmsProcessing? = null,
     val payloadProcessing: PayloadProcessing? = null,
     val signalEmailAddress: List<EmailAddress> = emptyList(),
     val receiverEmailAddress: List<EmailAddress> = emptyList(),
@@ -85,9 +84,21 @@ data class ValidationResult(
     val error: List<Feil>? = null,
     val cpaAddressing: Addressing? = null,
     val receiverHttpEndpoint: String? = null,
-    val latestCpa: String? = null
+    val latestCpa: String? = null,
+    val messagingCharacteristics: MessagingCharacteristics = MessagingCharacteristics()
 ) {
     fun valid(): Boolean = error == null
+}
+
+@Serializable
+data class MessagingCharacteristics(
+    val ackRequested: PerMessageCharacteristicsType = PerMessageCharacteristicsType.PER_MESSAGE,
+    val ackSignatureRequested: PerMessageCharacteristicsType = PerMessageCharacteristicsType.PER_MESSAGE,
+    val duplicateElimination: PerMessageCharacteristicsType = PerMessageCharacteristicsType.PER_MESSAGE
+) {
+    fun isAckRequested(): Boolean = ackRequested != PerMessageCharacteristicsType.NEVER
+    fun isAckSignatureRequested(): Boolean = ackSignatureRequested != PerMessageCharacteristicsType.NEVER
+    fun isDuplicateElimination(): Boolean = duplicateElimination != PerMessageCharacteristicsType.NEVER
 }
 
 @Serializable

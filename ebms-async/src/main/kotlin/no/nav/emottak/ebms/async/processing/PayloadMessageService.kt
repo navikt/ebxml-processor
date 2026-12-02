@@ -47,23 +47,16 @@ class PayloadMessageService(
                     ebmsPayloadMessage.marker(),
                     "Skipping duplicate check. (forceSkipDuplicateCheck = true). Bypassing Acknowlegment."
                 )
-                processWithoutAcknow(record, ebmsPayloadMessage)
+                processWithoutAcknow(record, ebmsPayloadMessage, true)
                 return
             }
-            if (isDuplicateMessage(ebmsPayloadMessage)) {
-                log.info(
-                    ebmsPayloadMessage.marker(),
-                    "Got duplicate payload message with reference <${ebmsPayloadMessage.requestId}>"
-                )
-            } else {
-                messageReceivedRepository.messageReceived(ebmsPayloadMessage)
-                eventRegistrationService.registerEventMessageDetails(ebmsPayloadMessage)
-                verifyServiceIsSupported(ebmsPayloadMessage)
-                if (record.retryCount() > 0) {
-                    eventRegistrationService.registerMessageRetried(ebmsPayloadMessage, record.retryCount())
-                }
-                processPayloadMessage(ebmsPayloadMessage)
+            messageReceivedRepository.messageReceived(ebmsPayloadMessage)
+            eventRegistrationService.registerEventMessageDetails(ebmsPayloadMessage)
+            verifyServiceIsSupported(ebmsPayloadMessage)
+            if (record.retryCount() > 0) {
+                eventRegistrationService.registerMessageRetried(ebmsPayloadMessage, record.retryCount())
             }
+            processPayloadMessage(ebmsPayloadMessage)
             messageReceivedRepository.messageAcknowledged(ebmsPayloadMessage)
             returnAcknowledgment(ebmsPayloadMessage)
         }.onFailure { exception ->
@@ -78,7 +71,8 @@ class PayloadMessageService(
 
     private suspend fun processWithoutAcknow(
         record: ReceiverRecord<String, ByteArray>,
-        ebmsPayloadMessage: PayloadMessage
+        ebmsPayloadMessage: PayloadMessage,
+        forceSkipDuplicateCheck: Boolean
     ) {
         runCatching {
             eventRegistrationService.registerEventMessageDetails(ebmsPayloadMessage)
@@ -86,7 +80,7 @@ class PayloadMessageService(
             if (record.retryCount() > 0) {
                 eventRegistrationService.registerMessageRetried(ebmsPayloadMessage, record.retryCount())
             }
-            processPayloadMessage(ebmsPayloadMessage)
+            processPayloadMessage(ebmsPayloadMessage, forceSkipDuplicateCheck)
         }.onFailure { exception ->
             when (exception) {
                 is UnsupportedServiceException -> handleUnsupportedServiceException(ebmsPayloadMessage, exception)
@@ -219,9 +213,16 @@ class PayloadMessageService(
         }
     }
 
-    private suspend fun processPayloadMessage(ebmsPayloadMessage: PayloadMessage) {
+    private suspend fun processPayloadMessage(ebmsPayloadMessage: PayloadMessage, forceSkipDuplicateCheck: Boolean = false) {
         log.info(ebmsPayloadMessage.marker(), "Got payload message with reference <${ebmsPayloadMessage.requestId}>")
         val validationResult = cpaValidationService.validateIncomingMessage(ebmsPayloadMessage, true)
+        if (!forceSkipDuplicateCheck && ebmsPayloadMessage.isDuplicateMessage(validationResult.messagingCharacteristics.duplicateElimination)) {
+            log.info(
+                ebmsPayloadMessage.marker(),
+                "Got duplicate payload message with reference <${ebmsPayloadMessage.requestId}> after validation"
+            )
+            return
+        }
         eventRegistrationService.registerSignatureValidated(
             ebmsPayloadMessage,
             createX509Certificate(validationResult.payloadProcessing!!.signingCertificate.certificate)
@@ -287,25 +288,12 @@ class PayloadMessageService(
         log.info(acknowledgment.marker(), "Acknowledgment returned")
     }
 
-    suspend fun isDuplicateMessage(ebmsPayloadMessage: PayloadMessage): Boolean {
-        val duplicateEliminationStrategy = try {
-            cpaValidationService.getMessageCharacteristicsType(ebmsPayloadMessage).duplicateElimination
-        } catch (e: Exception) {
-            log.warn(ebmsPayloadMessage.marker(), "Error checking duplicate status", e)
-            null
-        }
-
-        return when (duplicateEliminationStrategy) {
-            PerMessageCharacteristicsType.ALWAYS -> {
-                messageReceivedRepository.isAcknowledged(ebmsPayloadMessage)
-            }
-
+    fun PayloadMessage.isDuplicateMessage(duplicateEliminationStrategy: PerMessageCharacteristicsType) =
+        when (duplicateEliminationStrategy) {
+            PerMessageCharacteristicsType.ALWAYS -> messageReceivedRepository.isAcknowledged(this)
             PerMessageCharacteristicsType.PER_MESSAGE -> {
-                ebmsPayloadMessage.duplicateElimination && messageReceivedRepository.isAcknowledged(ebmsPayloadMessage)
+                this.duplicateElimination && messageReceivedRepository.isAcknowledged(this)
             }
-
             PerMessageCharacteristicsType.NEVER -> false
-            null -> false
         }
-    }
 }
