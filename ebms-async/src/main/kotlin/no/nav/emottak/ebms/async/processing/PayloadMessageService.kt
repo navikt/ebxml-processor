@@ -215,7 +215,7 @@ class PayloadMessageService(
 
     private suspend fun processPayloadMessage(ebmsPayloadMessage: PayloadMessage, forceSkipDuplicateCheck: Boolean = false) {
         log.info(ebmsPayloadMessage.marker(), "Got payload message with reference <${ebmsPayloadMessage.requestId}>")
-        val validationResult = cpaValidationService.validateIncomingMessage(ebmsPayloadMessage, true)
+        val validationResult = cpaValidationService.getValidationResult(Direction.IN, ebmsPayloadMessage)
         if (!forceSkipDuplicateCheck && ebmsPayloadMessage.isDuplicateMessage(validationResult.messagingCharacteristics.duplicateElimination)) {
             log.info(
                 ebmsPayloadMessage.marker(),
@@ -223,6 +223,7 @@ class PayloadMessageService(
             )
             return
         }
+        cpaValidationService.validateResult(validationResult, ebmsPayloadMessage, checkSignature = true)
         eventRegistrationService.registerSignatureValidated(
             ebmsPayloadMessage,
             createX509Certificate(validationResult.payloadProcessing!!.signingCertificate.certificate)
