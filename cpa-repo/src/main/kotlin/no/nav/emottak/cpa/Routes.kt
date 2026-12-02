@@ -32,6 +32,7 @@ import no.nav.emottak.cpa.util.EventRegistrationService
 import no.nav.emottak.cpa.validation.AdresseregisterValidator
 import no.nav.emottak.cpa.validation.MessageDirection
 import no.nav.emottak.cpa.validation.partyInfoHasRoleServiceActionCombo
+import no.nav.emottak.cpa.validation.renewCpa
 import no.nav.emottak.cpa.validation.validate
 import no.nav.emottak.message.ebxml.EbXMLConstants.ACKNOWLEDGMENT_ACTION
 import no.nav.emottak.message.ebxml.EbXMLConstants.EBMS_SERVICE_URI
@@ -441,7 +442,7 @@ fun Route.validateCpa(
         log.info(validateRequest.marker(), "Validerer ebms mot CPA")
         validateRequest.validateServiceAction(validRoles)
         val cpaById = cpaRepository.findCpaWithPreferredSource(validateRequest.cpaId)
-        val (cpa, lastUsed, preferredSource) = cpaById
+        val (existingCpa, lastUsed, preferredSource) = cpaById
             ?: CPARepository.CpaAndPreferredSource(
                 findFallbackCpaForValidationRequest(validateRequest, cpaRepository, sertifikatValidator),
                 Instant.now(),
@@ -449,7 +450,7 @@ fun Route.validateCpa(
             )
         val preferAdresseregisteret = preferredSource == PreferredSource.ADRESSEREGISTERET ||
             (validateRequest.direction == Direction.IN && validateRequest.isSignalMessage())
-        if (cpa == null || preferAdresseregisteret) {
+        if (existingCpa == null || preferAdresseregisteret) {
             if (preferAdresseregisteret && // TODO, fjern denne når alle uten CPA skal valideres mot AR.
                 adresseregisterValidator != null && adresseregisterValidator.cpapiActive
             ) {
@@ -470,7 +471,7 @@ fun Route.validateCpa(
                     log.error(validateRequest.marker(), "Error validering CPA ${validateRequest.cpaId} mot adresseregisteret. ${it.localizedMessage}", it)
                 }
             }
-            if (cpa == null) {
+            if (existingCpa == null) {
                 log.error(validateRequest.marker(), "Fant ikke CPA med ID: ${validateRequest.cpaId}.")
                 eventRegistrationService.registerEvent(
                     EventType.VALIDATION_AGAINST_CPA_FAILED,
@@ -490,6 +491,11 @@ fun Route.validateCpa(
                 )
                 return@post
             }
+        }
+        val cpa = if (adresseregisterValidator != null) {
+            adresseregisterValidator.renewCpa(existingCpa, validateRequest, sertifikatValidator)
+        } else {
+            existingCpa
         }
         updateLastUsed(cpaRepository, lastUsed, validateRequest)
         val (toParty, fromParty, cpaAddressing) = validateRequest.getToFromPartyInfo(cpa) // TODO: Må kunne håndteres CPA-løst
@@ -519,27 +525,29 @@ fun Route.validateCpa(
             log.error(validateRequest.marker(), "Validation feilet i sertifikat sjekk", it)
             throw it
         }
-        call.respond(
-            HttpStatusCode.OK,
-            ValidationResult(
-                EbmsProcessing(),
-                PayloadProcessing(
-                    signingCertificate,
-                    encryptionCertificate,
-                    cpaRepository.getProcessConfig(
-                        validateRequest.addressing.from.role,
-                        validateRequest.addressing.service,
-                        validateRequest.addressing.action
-                    )
-                ),
-                toParty.getSignalEmailAddress(validateRequest),
-                toParty.getReceiveEmailAddress(validateRequest),
-                this.runCatching { partnerRepository.findPartnerId(cpa.cpaid) }.getOrNull(),
-                cpaAddressing = validateRequest.addressing,
-                receiverHttpEndpoint = toParty.getReceiveHttpEndpoint(validateRequest),
-                latestCpa = cpa.cpaid
-            )
+        val result = ValidationResult(
+            EbmsProcessing(),
+            PayloadProcessing(
+                signingCertificate,
+                encryptionCertificate,
+                cpaRepository.getProcessConfig(
+                    validateRequest.addressing.from.role,
+                    validateRequest.addressing.service,
+                    validateRequest.addressing.action
+                )
+            ),
+            toParty.getSignalEmailAddress(validateRequest),
+            toParty.getReceiveEmailAddress(validateRequest),
+            this.runCatching { partnerRepository.findPartnerId(cpa.cpaid) }.getOrNull(),
+            cpaAddressing = validateRequest.addressing,
+            receiverHttpEndpoint = toParty.getReceiveHttpEndpoint(validateRequest),
+            latestCpa = cpa.cpaid
         )
+        if (cpa !== existingCpa) {
+            cpaRepository.updateOrInsert(CPARepository.CpaDbEntry(cpa, null))
+            log.info(validateRequest.marker(), "Renewed CPA ${cpa.cpaid} using certificates from Adresseregisteret")
+        }
+        call.respond(HttpStatusCode.OK, result)
 
         eventRegistrationService.registerEvent(
             EventType.MESSAGE_VALIDATED_AGAINST_CPA,
