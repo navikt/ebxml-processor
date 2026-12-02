@@ -209,7 +209,8 @@ fun main() = SuspendApp {
                 )
                 launchCleanupPayloadsTask(
                     config = config,
-                    payloadRepository = payloadRepository
+                    payloadRepository = payloadRepository,
+                    leadership = leadership
                 )
 
                 server(
@@ -388,7 +389,8 @@ fun CoroutineScope.launchErrorRetryTaskOutgoing(
 
 fun CoroutineScope.launchCleanupPayloadsTask(
     config: Config,
-    payloadRepository: PayloadRepository
+    payloadRepository: PayloadRepository,
+    leadership: Leadership
 ) {
     if (!config.cleanupPayloadsJob.enabled) return
     val cleanupPayloadsIsRunning = AtomicBoolean(false)
@@ -402,6 +404,7 @@ fun CoroutineScope.launchCleanupPayloadsTask(
         daemon = true
     ) {
         launch(Dispatchers.IO) {
+            if (!leadership.isLeader) return@launch
             if (!cleanupPayloadsIsRunning.compareAndSet(false, true)) {
                 log.info("Previous CleanupPayloadsJob is still running, skip starting a new one.")
                 return@launch
