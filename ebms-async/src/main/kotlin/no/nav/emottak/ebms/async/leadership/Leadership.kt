@@ -43,18 +43,22 @@ class ElectorLeadership(
 ) : Leadership {
     override val leader = MutableStateFlow<String?>(null)
     private val json = Json { ignoreUnknownKeys = true }
+    private val maxConsecutiveFailures = 3
+    private var consecutiveFailures = 0
 
     suspend fun refresh() {
         try {
             val name = json.decodeFromString<ElectedPod>(client.get(electorUrl).bodyAsText()).name
             require(POD_NAME.matches(name)) { "Elector returned an invalid pod name" }
+            consecutiveFailures = 0
             if (leader.value != name) log.info("Background-job leader changed to {}", name)
             leader.value = name
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            leader.value = null
-            log.error("Cannot establish background-job leadership; leader-only work is disabled", e)
+            consecutiveFailures++
+            if (consecutiveFailures >= maxConsecutiveFailures) leader.value = null
+            log.error("Cannot refresh background-job leadership after $consecutiveFailures consecutive failures", e)
         }
     }
 

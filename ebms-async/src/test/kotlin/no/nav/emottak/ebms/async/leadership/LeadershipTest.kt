@@ -29,6 +29,17 @@ class LeadershipTest {
             assertTrue(leadership.isLeader)
             status = HttpStatusCode.ServiceUnavailable
             leadership.refresh()
+            assertTrue(leadership.isLeader)
+            leadership.refresh()
+            assertTrue(leadership.isLeader)
+            status = HttpStatusCode.OK
+            leadership.refresh()
+            assertTrue(leadership.isLeader)
+            status = HttpStatusCode.ServiceUnavailable
+            leadership.refresh()
+            leadership.refresh()
+            assertTrue(leadership.isLeader)
+            leadership.refresh()
             assertNull(leadership.leader.value)
             assertFalse(leadership.isLeader)
         }
