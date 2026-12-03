@@ -10,7 +10,6 @@ Lagrer og validerer CPAer (Collaboration Protocol Agreements). Validerer innkomm
 | `GET` | `/cpa/{cpaId}` | Hent en CPA |
 | `DELETE` | `/cpa/delete/{cpaId}` | Slett en CPA |
 | `POST` | `/cpa/validate/{requestId}` | Valider en melding mot relevant CPA |
-| `POST` | `/cpa/messagingCharacteristics` | Hent meldingskarakteristikker for en CPA |
 | `GET` | `/cpa/timestamps/last_updated` | Hent tidsstempler for sist oppdaterte CPAer |
 | `GET` | `/cpa/timestamps/last_updated/latest` | Hent siste oppdateringstidspunkt |
 | `GET` | `/cpa/timestamps/last_used` | Hent tidsstempler for sist brukte CPAer |

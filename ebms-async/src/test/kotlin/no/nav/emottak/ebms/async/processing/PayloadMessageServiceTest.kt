@@ -11,6 +11,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.runs
 import io.mockk.slot
+import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import no.nav.emottak.ebms.async.kafka.consumer.FailedMessageKafkaHandler
 import no.nav.emottak.ebms.async.kafka.consumer.RETRY_COUNT_HEADER
@@ -32,7 +33,7 @@ import no.nav.emottak.message.model.EbmsAttachment
 import no.nav.emottak.message.model.EbmsDocument
 import no.nav.emottak.message.model.EbmsMessage
 import no.nav.emottak.message.model.MessageError
-import no.nav.emottak.message.model.MessagingCharacteristicsResponse
+import no.nav.emottak.message.model.MessagingCharacteristics
 import no.nav.emottak.message.model.PayloadMessage
 import no.nav.emottak.message.model.PayloadProcessing
 import no.nav.emottak.message.model.ProcessConfig
@@ -113,15 +114,16 @@ class PayloadMessageServiceTest {
 
         service.process(setupReceiverRecordWithoutRetryCountMock(), payloadMessage)
 
-        coVerify(exactly = 1) { cpaValidationService.getMessageCharacteristicsType(payloadMessage) }
         coVerify(exactly = 1) { messageReceivedRepository.isAcknowledged(payloadMessage) }
         coVerify(exactly = 1) { messageReceivedRepository.messageAcknowledged(payloadMessage) }
+        coVerify(exactly = 1) { cpaValidationService.getValidationResult(Direction.IN, payloadMessage) }
+        verify(exactly = 0) { cpaValidationService.validateResult(any(), payloadMessage, true) }
         coVerify(exactly = 0) { processingService.processAsync(any(), any()) }
         coVerify(exactly = 0) { payloadMessageForwardingService.forwardMessageWithAsyncResponse(any()) }
         coVerify(exactly = 0) { payloadMessageForwardingService.forwardMessageWithAsyncResponseKafka(any()) }
-        coVerify(exactly = 1) { eventRegistrationService.registerEventMessageDetails(any()) }
-        assertTrue(ebmsMessageSlots[0] is Acknowledgment)
-        assertType<Acknowledgment>(ebmsMessageSlots, 0)
+        coVerify(exactly = 2) { eventRegistrationService.registerEventMessageDetails(any()) }
+        assertTrue(ebmsMessageSlots[0] is PayloadMessage)
+        assertTrue(ebmsMessageSlots[1] is Acknowledgment)
         coVerify(exactly = 1) { cpaValidationService.validateOutgoingMessage(any()) }
         coVerify(exactly = 1) {
             eventRegistrationService.runWithEvent(
@@ -140,6 +142,48 @@ class PayloadMessageServiceTest {
     }
 
     @Test
+    fun `Retry of the same request after acknowledgment validation failure does not forward payload again`() = runBlocking {
+        initService()
+        val (payloadMessage, _, _) = setupMocks(PerMessageCharacteristicsType.ALWAYS, false)
+        val validationFailure = Exception("Acknowledgment validation failed")
+        var acknowledged = false
+        every { messageReceivedRepository.messageAcknowledged(payloadMessage) } answers {
+            acknowledged = true
+            payloadMessage.requestId
+        }
+        every { messageReceivedRepository.isAcknowledged(payloadMessage) } answers { acknowledged }
+        coEvery { eventRegistrationService.registerUnknownError(any(), any()) } just Runs
+        coEvery { cpaValidationService.validateOutgoingMessage(any()) } throws validationFailure
+
+        service.process(setupReceiverRecordWithoutRetryCountMock(), payloadMessage)
+
+        assertTrue(acknowledged)
+        coVerify(exactly = 1) { payloadMessageForwardingService.forwardMessageWithSyncResponse(payloadMessage) }
+        coVerify(exactly = 1) { retryService.incomingRetryEval(any(), payloadMessage, validationFailure, any()) }
+        coVerify(exactly = 0) { ebmsSignalProducer.publishMessage(any(), any(), any()) }
+
+        coEvery { cpaValidationService.validateOutgoingMessage(any()) } returns mockk(relaxed = true)
+        every { cpaValidationService.validateResult(any(), payloadMessage, true) } throws CertificateValidationException(
+            "Sertifikat utløpt",
+            recoverable = false
+        )
+
+        service.process(setupReceiverRecordWithRetryCountMock(retryCount = 1), payloadMessage)
+
+        coVerify(exactly = 2) { messageReceivedRepository.messageReceived(payloadMessage) }
+        coVerify(exactly = 2) { messageReceivedRepository.isAcknowledged(payloadMessage) }
+        coVerify(exactly = 2) { cpaValidationService.getValidationResult(Direction.IN, payloadMessage) }
+        verify(exactly = 1) { cpaValidationService.validateResult(any(), payloadMessage, true) }
+        coVerify(exactly = 2) { cpaValidationService.validateOutgoingMessage(any()) }
+        coVerify(exactly = 1) { processingService.processAsync(payloadMessage, any()) }
+        coVerify(exactly = 1) { payloadMessageForwardingService.forwardMessageWithSyncResponse(payloadMessage) }
+        coVerify(exactly = 1) { eventRegistrationService.registerMessageRetried(payloadMessage, 1) }
+        coVerify(exactly = 0) { eventRegistrationService.registerCertificateValidationFailed(any(), any()) }
+        coVerify(exactly = 1) { retryService.incomingRetryEval(any(), payloadMessage, any(), any()) }
+        coVerify(exactly = 1) { ebmsSignalProducer.publishMessage(any(), any(), any()) }
+    }
+
+    @Test
     fun `process should bypass duplicate check and skip acknowledgment when forceSkipDuplicateCheck is true`() = runBlocking {
         initService()
         // isDuplicate=true simulates a message that would normally be rejected as a duplicate
@@ -147,7 +191,9 @@ class PayloadMessageServiceTest {
 
         service.process(setupReceiverRecordWithoutRetryCountMock(), payloadMessage, forceSkipDuplicateCheck = true)
 
-        coVerify(exactly = 1) { cpaValidationService.validateIncomingMessage(payloadMessage, true) }
+        coVerify(exactly = 1) { cpaValidationService.getValidationResult(Direction.IN, payloadMessage) }
+        verify(exactly = 1) { cpaValidationService.validateResult(any(), payloadMessage, true) }
+        verify(exactly = 0) { messageReceivedRepository.isAcknowledged(any()) }
         coVerify(exactly = 1) { processingService.processAsync(payloadMessage, any()) }
         // ...but no acknowledgment is sent back to the sender, since this is an internal rerun
         coVerify(exactly = 0) { messageReceivedRepository.messageAcknowledged(any()) }
@@ -174,7 +220,8 @@ class PayloadMessageServiceTest {
 
         service.process(setupReceiverRecordWithoutRetryCountMock(), payloadMessage, forceSkipDuplicateCheck = false)
 
-        coVerify(exactly = 0) { messageReceivedRepository.messageReceived(any()) }
+        coVerify(exactly = 1) { messageReceivedRepository.messageReceived(any()) }
+        coVerify(exactly = 0) { service.processingService.processAsync(any(), any()) }
         coVerify(exactly = 1) { messageReceivedRepository.messageAcknowledged(payloadMessage) }
         coVerify(exactly = 1) { ebmsSignalProducer.publishMessage(key = any(), value = any(), headers = any()) }
     }
@@ -200,8 +247,7 @@ class PayloadMessageServiceTest {
 
         service.process(setupReceiverRecordWithoutRetryCountMock(), payloadMessage)
 
-        coVerify(exactly = 1) { cpaValidationService.getMessageCharacteristicsType(payloadMessage) }
-        coVerify(exactly = 1) { messageReceivedRepository.isAcknowledged(payloadMessage) }
+        coVerify(exactly = 0) { messageReceivedRepository.isAcknowledged(payloadMessage) }
         coVerify(exactly = 0) { messageReceivedRepository.messageAcknowledged(payloadMessage) }
         coVerify(exactly = 0) { processingService.processAsync(any(), any()) }
         coVerify(exactly = 0) { payloadMessageForwardingService.forwardMessageWithAsyncResponse(any()) }
@@ -299,7 +345,8 @@ class PayloadMessageServiceTest {
         assertType<PayloadMessage>(ebmsMessageSlots, 0)
         coVerify(exactly = 1) { messageReceivedRepository.messageAcknowledged(payloadMessage) }
         assertType<Acknowledgment>(ebmsMessageSlots, 1)
-        coVerify(exactly = 1) { cpaValidationService.validateIncomingMessage(payloadMessage, true) }
+        coVerify(exactly = 1) { cpaValidationService.getValidationResult(Direction.IN, payloadMessage) }
+        verify(exactly = 1) { cpaValidationService.validateResult(any(), payloadMessage, true) }
         coVerify(exactly = 1) { processingService.processAsync(payloadMessage, any()) }
         coVerify(exactly = 1) { payloadMessageForwardingService.forwardMessageWithSyncResponse(payloadMessage) }
         coVerify(exactly = 0) { payloadMessageForwardingService.forwardMessageWithAsyncResponse(payloadMessage, any()) }
@@ -367,7 +414,8 @@ class PayloadMessageServiceTest {
         assertType<PayloadMessage>(ebmsMessageSlots, 0)
         coVerify(exactly = 1) { messageReceivedRepository.messageAcknowledged(payloadMessage) }
         assertType<Acknowledgment>(ebmsMessageSlots, 1)
-        coVerify(exactly = 1) { cpaValidationService.validateIncomingMessage(payloadMessage, true) }
+        coVerify(exactly = 1) { cpaValidationService.getValidationResult(Direction.IN, payloadMessage) }
+        verify(exactly = 1) { cpaValidationService.validateResult(any(), payloadMessage, true) }
         coVerify(exactly = 1) { processingService.processAsync(payloadMessage, any()) }
         coVerify(exactly = 0) { payloadMessageForwardingService.forwardMessageWithAsyncResponse(payloadMessage) }
         coVerify(exactly = 0) { payloadMessageForwardingService.forwardMessageWithAsyncResponseKafka(payloadMessage) }
@@ -405,7 +453,8 @@ class PayloadMessageServiceTest {
         coVerify(exactly = 1) { eventRegistrationService.registerEventMessageDetails(any()) }
         assertType<PayloadMessage>(ebmsMessageSlots, 0)
         coVerify(exactly = 0) { messageReceivedRepository.messageAcknowledged(any()) }
-        coVerify(exactly = 1) { cpaValidationService.validateIncomingMessage(payloadMessage, true) }
+        coVerify(exactly = 1) { cpaValidationService.getValidationResult(Direction.IN, payloadMessage) }
+        verify(exactly = 1) { cpaValidationService.validateResult(any(), payloadMessage, true) }
         coVerify(exactly = 1) { processingService.processAsync(payloadMessage, any()) }
         coVerify(exactly = 0) { payloadMessageForwardingService.forwardMessageWithAsyncResponse(payloadMessage) }
         coVerify(exactly = 0) { payloadMessageForwardingService.forwardMessageWithAsyncResponseKafka(payloadMessage) }
@@ -446,7 +495,8 @@ class PayloadMessageServiceTest {
         coVerify(exactly = 1) { eventRegistrationService.registerEventMessageDetails(any()) }
         assertType<PayloadMessage>(ebmsMessageSlots, 0)
         coVerify(exactly = 0) { messageReceivedRepository.messageAcknowledged(any()) }
-        coVerify(exactly = 1) { cpaValidationService.validateIncomingMessage(payloadMessage, true) }
+        coVerify(exactly = 1) { cpaValidationService.getValidationResult(Direction.IN, payloadMessage) }
+        verify(exactly = 1) { cpaValidationService.validateResult(any(), payloadMessage, true) }
         coVerify(exactly = 1) { eventRegistrationService.registerSignatureValidationFailed(any(), capture(exceptionSlot)) }
         assertIs<SignatureValidationException>(exceptionSlot.captured)
         assertEquals("Signeringsfeil: Signering feilet", exceptionSlot.captured.message)
@@ -514,7 +564,8 @@ class PayloadMessageServiceTest {
         coVerify(exactly = 1) { eventRegistrationService.registerEventMessageDetails(any()) }
         assertType<PayloadMessage>(ebmsMessageSlots, 0)
         coVerify(exactly = 0) { messageReceivedRepository.messageAcknowledged(any()) }
-        coVerify(exactly = 1) { cpaValidationService.validateIncomingMessage(payloadMessage, true) }
+        coVerify(exactly = 1) { cpaValidationService.getValidationResult(Direction.IN, payloadMessage) }
+        verify(exactly = 1) { cpaValidationService.validateResult(any(), payloadMessage, true) }
         coVerify(exactly = 1) { processingService.processAsync(payloadMessage, any()) }
         coVerify(exactly = 1) { payloadMessageForwardingService.forwardMessageWithSyncResponse(payloadMessage) }
         coVerify(exactly = 0) { payloadMessageForwardingService.forwardMessageWithAsyncResponse(payloadMessage, any()) }
@@ -548,14 +599,14 @@ class PayloadMessageServiceTest {
 
         service.process(setupReceiverRecordWithoutRetryCountMock(), payloadMessage)
 
-        coVerify(exactly = 1) { cpaValidationService.getMessageCharacteristicsType(payloadMessage) }
         coVerify(exactly = 1) { messageReceivedRepository.isAcknowledged(payloadMessage) }
         coVerify(exactly = 0) { processingService.processAsync(any(), any()) }
         coVerify(exactly = 0) { payloadMessageForwardingService.forwardMessageWithAsyncResponse(any()) }
         coVerify(exactly = 0) { payloadMessageForwardingService.forwardMessageWithAsyncResponseKafka(any()) }
         coVerify(exactly = 1) { messageReceivedRepository.messageAcknowledged(payloadMessage) }
-        coVerify(exactly = 1) { eventRegistrationService.registerEventMessageDetails(any()) }
-        assertTrue(ebmsMessageSlots[0] is Acknowledgment)
+        coVerify(exactly = 2) { eventRegistrationService.registerEventMessageDetails(any()) }
+        assertTrue(ebmsMessageSlots[0] is PayloadMessage)
+        assertTrue(ebmsMessageSlots[1] is Acknowledgment)
         coVerify(exactly = 1) { cpaValidationService.validateOutgoingMessage(any()) }
         coVerify(exactly = 0) {
             eventRegistrationService.runWithEvent(
@@ -587,7 +638,8 @@ class PayloadMessageServiceTest {
         coVerify(exactly = 1) { eventRegistrationService.registerEventMessageDetails(any()) }
         assertType<PayloadMessage>(ebmsMessageSlots, 0)
         coVerify(exactly = 0) { messageReceivedRepository.messageAcknowledged(any()) }
-        coVerify(exactly = 1) { cpaValidationService.validateIncomingMessage(payloadMessage, true) }
+        coVerify(exactly = 1) { cpaValidationService.getValidationResult(Direction.IN, payloadMessage) }
+        verify(exactly = 1) { cpaValidationService.validateResult(any(), payloadMessage, true) }
         coVerify(exactly = 1) { processingService.processAsync(payloadMessage, any()) }
         coVerify(exactly = 0) { payloadMessageForwardingService.forwardMessageWithAsyncResponse(payloadMessage) }
         coVerify(exactly = 0) { payloadMessageForwardingService.forwardMessageWithAsyncResponseKafka(payloadMessage) }
@@ -610,14 +662,14 @@ class PayloadMessageServiceTest {
     }
 
     @Test
-    fun `isDuplicateMessage returns true for PerMessage strategy with message duplicateElimination`() = runBlocking {
+    fun `isDuplicateMessage returns true for PerMessage strategy with message duplicateElimination`() {
         initService(enableSignalProducer = false)
         val payloadMessage = createPayloadMessage()
-        coEvery { cpaValidationService.getMessageCharacteristicsType(payloadMessage) } returns
-            createMessageCharacteristicsResponse(duplicateElimination = PerMessageCharacteristicsType.PER_MESSAGE)
         coEvery { messageReceivedRepository.isAcknowledged(payloadMessage) } returns true
 
-        val result = service.isDuplicateMessage(payloadMessage)
+        val result = with(service) {
+            payloadMessage.isDuplicateMessage(PerMessageCharacteristicsType.PER_MESSAGE)
+        }
 
         assertTrue(result)
     }
@@ -627,10 +679,10 @@ class PayloadMessageServiceTest {
         initService(enableSignalProducer = false)
         val payloadMessage = mockk<PayloadMessage>(relaxed = true)
         every { payloadMessage.duplicateElimination } returns false
-        coEvery { cpaValidationService.getMessageCharacteristicsType(payloadMessage) } returns
-            createMessageCharacteristicsResponse(duplicateElimination = PerMessageCharacteristicsType.PER_MESSAGE)
 
-        val result = service.isDuplicateMessage(payloadMessage)
+        val result = with(service) {
+            payloadMessage.isDuplicateMessage(PerMessageCharacteristicsType.PER_MESSAGE)
+        }
 
         assertFalse(result)
     }
@@ -639,11 +691,11 @@ class PayloadMessageServiceTest {
     fun `isDuplicateMessage returns true for ALWAYS strategy`() = runBlocking {
         initService(enableSignalProducer = false)
         val payloadMessage = createPayloadMessage()
-        coEvery { cpaValidationService.getMessageCharacteristicsType(payloadMessage) } returns
-            createMessageCharacteristicsResponse(duplicateElimination = PerMessageCharacteristicsType.ALWAYS)
         coEvery { messageReceivedRepository.isAcknowledged(payloadMessage) } returns true
 
-        val result = service.isDuplicateMessage(payloadMessage)
+        val result = with(service) {
+            payloadMessage.isDuplicateMessage(PerMessageCharacteristicsType.ALWAYS)
+        }
 
         assertTrue(result)
     }
@@ -652,10 +704,10 @@ class PayloadMessageServiceTest {
     fun `isDuplicateMessage returns false for no duplicate strategy`() = runBlocking {
         initService(enableSignalProducer = false)
         val payloadMessage = mockk<PayloadMessage>(relaxed = true)
-        coEvery { cpaValidationService.getMessageCharacteristicsType(payloadMessage) } returns
-            createMessageCharacteristicsResponse(duplicateElimination = PerMessageCharacteristicsType.NEVER)
-
-        val result = service.isDuplicateMessage(payloadMessage)
+        every { payloadMessage.duplicateElimination } returns false
+        val result = with(service) {
+            payloadMessage.isDuplicateMessage(PerMessageCharacteristicsType.NEVER)
+        }
 
         assertFalse(result)
     }
@@ -677,12 +729,11 @@ class PayloadMessageServiceTest {
         val fakeResult = Result.success(mockk<RecordMetadata>())
         val lambdaSlot = slot<(suspend () -> Result<RecordMetadata>)>()
 
-        coEvery { cpaValidationService.getMessageCharacteristicsType(payloadMessage) } returns createMessageCharacteristicsResponse(duplicateElimination = duplicateEliminationStrategy)
         coEvery { messageReceivedRepository.messageReceived(payloadMessage) } returns payloadMessage.requestId
         coEvery { messageReceivedRepository.messageAcknowledged(payloadMessage) } returns payloadMessage.requestId
         coEvery { messageReceivedRepository.isAcknowledged(payloadMessage) } returns isDuplicate
         coEvery { eventRegistrationService.registerEventMessageDetails(capture(ebmsMessageSlots)) } returns Unit
-        coEvery { cpaValidationService.getValidationResult(any(), any()) } returns validValidationResult()
+        coEvery { cpaValidationService.getValidationResult(any(), any()) } returns validValidationResult(duplicateEliminationStrategy)
 
         if (isUnsupportedService) {
             val msg = if (UNSUPPORTED_SERVICES.containsKey(givenService)) UNSUPPORTED_SERVICES[givenService] else "Ukjent service!"
@@ -695,13 +746,13 @@ class PayloadMessageServiceTest {
         }
 
         if (validateIncomingThrowsSignatureException) {
-            coEvery { cpaValidationService.validateIncomingMessage(payloadMessage, true) } throws SignatureValidationException(
+            every { cpaValidationService.validateResult(any(), payloadMessage, true) } throws SignatureValidationException(
                 "Signeringsfeil: Signering feilet"
             )
             coEvery { eventRegistrationService.registerSignatureValidationFailed(payloadMessage, any()) } returns Unit
             coEvery { eventRegistrationService.registerUnknownError(any(), any()) } returns Unit
         } else if (validateIncomingThrowsCertificateException) {
-            coEvery { cpaValidationService.validateIncomingMessage(payloadMessage, true) } throws CertificateValidationException(
+            every { cpaValidationService.validateResult(any(), payloadMessage, true) } throws CertificateValidationException(
                 "Sertifikat utløpt",
                 recoverable = false
             )
@@ -709,7 +760,7 @@ class PayloadMessageServiceTest {
             coEvery { eventRegistrationService.registerSignatureValidationFailed(any(), any()) } returns Unit
             coEvery { eventRegistrationService.registerUnknownError(any(), any()) } returns Unit
         } else {
-            coEvery { cpaValidationService.validateIncomingMessage(payloadMessage, true) } returns validValidationResult()
+            every { cpaValidationService.validateResult(any(), payloadMessage, true) } returnsArgument 0
             coEvery { eventRegistrationService.registerSignatureValidated(payloadMessage, any()) } returns Unit
         }
 
@@ -847,15 +898,16 @@ class PayloadMessageServiceTest {
 
     private suspend fun assertForwardedAsynchronously(messageType: MessageType) {
         initService()
+        val duplicateEliminationStrategy = PerMessageCharacteristicsType.PER_MESSAGE
         val (payloadMessage, ebmsMessageSlots, _) = setupMocks(
-            PerMessageCharacteristicsType.PER_MESSAGE,
+            duplicateEliminationStrategy,
             false,
             direction = Direction.IN,
             givenService = messageType.serviceName
         )
         coEvery {
-            cpaValidationService.validateIncomingMessage(payloadMessage, true)
-        } returns validValidationResult().copy(partnerId = 42L)
+            cpaValidationService.getValidationResult(Direction.IN, payloadMessage)
+        } returns validValidationResult(duplicateEliminationStrategy).copy(partnerId = 42L)
 
         service.process(setupReceiverRecordWithoutRetryCountMock(), payloadMessage)
 
@@ -927,7 +979,7 @@ class PayloadMessageServiceTest {
     }
 }
 
-fun validValidationResult() = ValidationResult(
+fun validValidationResult(duplicateEliminationStrategy: PerMessageCharacteristicsType = PerMessageCharacteristicsType.PER_MESSAGE) = ValidationResult(
     payloadProcessing = PayloadProcessing(
         signingCertificate = SignatureDetails(
             certificate = decodeBase64(
@@ -949,7 +1001,8 @@ fun validValidationResult() = ValidationResult(
             adapter = null,
             errorAction = null
         )
-    )
+    ),
+    messagingCharacteristics = MessagingCharacteristics(duplicateElimination = duplicateEliminationStrategy)
 )
 
 fun createPayloadMessage(document: Document? = null, givenService: String? = "HarBorgerFrikortMengde") = PayloadMessage(
@@ -988,17 +1041,6 @@ fun createValidAddressing(givenService: String) = Addressing(
     ),
     service = givenService,
     action = "EgenandelForesporsel"
-)
-
-fun createMessageCharacteristicsResponse(
-    ackRequested: PerMessageCharacteristicsType = PerMessageCharacteristicsType.PER_MESSAGE,
-    ackSignatureRequested: PerMessageCharacteristicsType = PerMessageCharacteristicsType.PER_MESSAGE,
-    duplicateElimination: PerMessageCharacteristicsType = PerMessageCharacteristicsType.PER_MESSAGE
-) = MessagingCharacteristicsResponse(
-    requestId = Uuid.random().toString(),
-    ackRequested = ackRequested,
-    ackSignatureRequested = ackSignatureRequested,
-    duplicateElimination = duplicateElimination
 )
 
 private fun assertMessageErrorContains(msgError: MessageError, expected: String) {

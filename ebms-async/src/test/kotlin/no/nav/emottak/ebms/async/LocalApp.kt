@@ -46,8 +46,6 @@ import no.nav.emottak.ebms.xml.ebmsSigning
 import no.nav.emottak.message.model.AsyncPayload
 import no.nav.emottak.message.model.Direction
 import no.nav.emottak.message.model.EbmsMessage
-import no.nav.emottak.message.model.MessagingCharacteristicsRequest
-import no.nav.emottak.message.model.MessagingCharacteristicsResponse
 import no.nav.emottak.message.model.PayloadProcessing
 import no.nav.emottak.message.model.PayloadRequest
 import no.nav.emottak.message.model.PayloadResponse
@@ -58,7 +56,6 @@ import no.nav.emottak.message.model.ValidationResult
 import no.nav.emottak.utils.common.model.Addressing
 import no.nav.emottak.utils.common.model.SendInRequest
 import no.nav.emottak.utils.common.model.SendInResponse
-import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.PerMessageCharacteristicsType
 import org.slf4j.LoggerFactory
 import java.io.InputStream
 import kotlin.uuid.Uuid
@@ -306,15 +303,6 @@ class DummyCpaRepoClient : CpaRepoClient(defaultHttpClient()) {
                     "dummy", "dummy"
                 )
             )
-        )
-    }
-
-    override suspend fun getMessagingCharacteristics(request: MessagingCharacteristicsRequest): MessagingCharacteristicsResponse {
-        return MessagingCharacteristicsResponse(
-            "dummyId",
-            PerMessageCharacteristicsType.PER_MESSAGE,
-            PerMessageCharacteristicsType.PER_MESSAGE,
-            PerMessageCharacteristicsType.PER_MESSAGE
         )
     }
 }
