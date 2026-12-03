@@ -197,7 +197,7 @@ fun PartyInfo.getReceiveHttpEndpoint(validateRequest: ValidationRequest): String
 fun PartyInfo.getMessagingCharacteristics(role: String, service: String, action: String) =
     with(getSendDeliveryChannel(role, service, action)) {
         MessagingCharacteristics(
-            ackRequested = messagingCharacteristics.ackRequested ?: PerMessageCharacteristicsType.PER_MESSAGE,
+            ackRequested = messagingCharacteristics.ackRequested ?: PerMessageCharacteristicsType.ALWAYS,
             ackSignatureRequested = messagingCharacteristics.ackSignatureRequested ?: PerMessageCharacteristicsType.PER_MESSAGE,
             duplicateElimination = messagingCharacteristics.duplicateElimination ?: PerMessageCharacteristicsType.PER_MESSAGE
         )
