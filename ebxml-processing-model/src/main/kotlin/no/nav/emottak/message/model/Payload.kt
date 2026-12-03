@@ -92,7 +92,7 @@ data class ValidationResult(
 
 @Serializable
 data class MessagingCharacteristics(
-    val ackRequested: PerMessageCharacteristicsType = PerMessageCharacteristicsType.PER_MESSAGE,
+    val ackRequested: PerMessageCharacteristicsType = PerMessageCharacteristicsType.ALWAYS,
     val ackSignatureRequested: PerMessageCharacteristicsType = PerMessageCharacteristicsType.PER_MESSAGE,
     val duplicateElimination: PerMessageCharacteristicsType = PerMessageCharacteristicsType.PER_MESSAGE
 ) {
