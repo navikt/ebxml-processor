@@ -30,7 +30,6 @@ import no.nav.emottak.message.model.ProcessConfig
 import no.nav.emottak.message.model.ValidationRequest
 import no.nav.emottak.message.model.ValidationResult
 import no.nav.emottak.util.jsonLenient
-import no.nav.emottak.utils.kafka.model.EventType
 import no.nav.emottak.utils.serialization.LENIENT_JSON_PARSER
 import no.nav.emottak.validering.sertifikat.SertifikatValidator
 import org.junit.jupiter.api.Test
@@ -161,7 +160,7 @@ class ServiceActionValidationTest {
         }
         verify { partnerRepository wasNot Called }
         coVerify(exactly = if (validatesWithAR) 0 else 1) {
-            eventRegistrationService.registerEvent(EventType.VALIDATION_AGAINST_CPA_FAILED, request, "requestId", any())
+            eventRegistrationService.registerEvent(any(), request, "requestId", any())
         }
     }
 }

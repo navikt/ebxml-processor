@@ -11,6 +11,7 @@ import no.nav.emottak.ebms.model.signer
 import no.nav.emottak.ebms.processing.ProcessingService
 import no.nav.emottak.ebms.validation.CPAValidationService
 import no.nav.emottak.message.exception.CertificateValidationException
+import no.nav.emottak.message.exception.CpaNotFoundException
 import no.nav.emottak.message.exception.EbmsException
 import no.nav.emottak.message.exception.SignatureValidationException
 import no.nav.emottak.message.exception.UNSUPPORTED_SERVICES
@@ -125,6 +126,8 @@ class PayloadMessageService(
                 ebmsPayloadMessage,
                 exception
             )
+
+            is CpaNotFoundException -> {} // CPA_NOT_FOUND_ERROR-event already registered in cpa-repo
 
             else -> eventRegistrationService.registerUnknownError(ebmsPayloadMessage, exception)
         }
