@@ -26,6 +26,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecords
 import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.ProducerRecord
+import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.ByteArrayDeserializer
 import org.apache.kafka.common.serialization.ByteArraySerializer
@@ -91,6 +92,8 @@ class FailedMessageKafkaHandler(
         check(consumers.putIfAbsent(direction, owner) == null) { "Retry consumer already running for $direction" }
         try {
             owner.run()
+        } catch (kex: KafkaException) {
+            logger.error("Kafka consumer $topic feilet", kex)
         } finally {
             consumers.remove(direction, owner)
         }

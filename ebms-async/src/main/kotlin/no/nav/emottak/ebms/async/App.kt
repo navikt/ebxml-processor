@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import no.nav.emottak.ebms.AZURE_AD_AUTH
@@ -36,6 +37,7 @@ import no.nav.emottak.ebms.SmtpTransportClient
 import no.nav.emottak.ebms.async.configuration.Config
 import no.nav.emottak.ebms.async.configuration.config
 import no.nav.emottak.ebms.async.kafka.consumer.FailedMessageKafkaHandler
+import no.nav.emottak.ebms.async.kafka.consumer.logger
 import no.nav.emottak.ebms.async.kafka.consumer.startEbmsOutPayloadReceiver
 import no.nav.emottak.ebms.async.kafka.consumer.startPayloadReceiver
 import no.nav.emottak.ebms.async.kafka.consumer.startSignalReceiver
@@ -77,9 +79,13 @@ import no.nav.emottak.utils.kafka.client.EventPublisherClient
 import no.nav.emottak.utils.kafka.service.EventLoggingService
 import no.nav.emottak.utils.serialization.LENIENT_JSON_PARSER
 import org.slf4j.LoggerFactory
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.fixedRateTimer
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlin.time.toKotlinDuration
 
 val log = LoggerFactory.getLogger("no.nav.emottak.ebms.async.App")
 
@@ -254,22 +260,61 @@ class PauseRetryErrorsTimerFlag {
     var paused = false
 }
 
-fun CoroutineScope.launchRetryConsumers(config: Config, failedMessageQueue: FailedMessageKafkaHandler, leadership: Leadership) =
+fun CoroutineScope.launchRetryConsumers(
+    config: Config,
+    failedMessageQueue: FailedMessageKafkaHandler,
+    leadership: Leadership
+) =
     launch {
         leadership.leader.collectLatest { leader ->
             if (leader == leadership.podName) {
                 coroutineScope {
                     if (config.kafkaErrorQueue.active) {
-                        launch { failedMessageQueue.runRetryConsumer(Direction.IN) { leadership.isLeader } }
+                        launch {
+                            tryForDurationWhile({ config.kafkaErrorQueue.active && leader == leadership.podName }) {
+                                failedMessageQueue.runRetryConsumer(Direction.IN) { leadership.isLeader }
+                            }
+                        }
                     }
                     if (config.kafkaErrorQueueOut.active) {
-                        launch { failedMessageQueue.runRetryConsumer(Direction.OUT) { leadership.isLeader } }
+                        launch {
+                            tryForDurationWhile({ config.kafkaErrorQueueOut.active && leader == leadership.podName }) {
+                                failedMessageQueue.runRetryConsumer(Direction.OUT) { leadership.isLeader }
+                            }
+                        }
                     }
                     awaitCancellation()
                 }
             }
         }
     }
+
+suspend fun tryForDurationWhile(condition: () -> Boolean, block: suspend () -> Unit) {
+    var isHealthy = true
+    var failcounter = 0
+    var failingSince: Instant? = null
+    while (condition.invoke()) {
+        val startedTime = Clock.System.now()
+        block.invoke()
+        val failTime = Clock.System.now()
+        delay(5_000)
+        isHealthy = startedTime.plus(Duration.ofMinutes(5).toKotlinDuration()) <= failTime
+        if (!isHealthy) {
+            failcounter++
+            if (failingSince == null) {
+                failingSince = failTime
+            }
+            if (failingSince.plus(Duration.ofMinutes(5).toKotlinDuration()) < Clock.System.now()) {
+                val message = "FATAL: Kafka Retryqueue failed $failcounter times since $failingSince"
+                logger.error(message)
+                throw Exception(message)
+            }
+        } else {
+            failingSince = null
+            failcounter = 0
+        }
+    }
+}
 
 fun CoroutineScope.launchPayloadReceiver(
     config: Config,
