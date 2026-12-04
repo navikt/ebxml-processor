@@ -473,7 +473,7 @@ fun Route.validateCpa(
             if (cpa == null) {
                 log.error(validateRequest.marker(), "Fant ikke CPA med ID: ${validateRequest.cpaId}.")
                 eventRegistrationService.registerEvent(
-                    EventType.VALIDATION_AGAINST_CPA_FAILED,
+                    EventType.CPA_NOT_FOUND_ERROR,
                     validateRequest,
                     requestId,
                     Json.encodeToString(
