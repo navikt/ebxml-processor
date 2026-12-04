@@ -22,6 +22,21 @@ class ValidRolesTest {
     private val roles = ValidRoles.load()
 
     @Test
+    fun `service catalogue is sorted distinct and includes both directions but not signals`() {
+        val catalogue = ValidRoles(
+            listOf(
+                RoleMapping(Direction.IN, "Sykmelding", "Registrering", "Sykmelder", "Saksbehandler"),
+                RoleMapping(Direction.OUT, "Sykmelding", "Svar", "Saksbehandler", "Sykmelder"),
+                RoleMapping(Direction.OUT, "Legemelding", "Svarmelding", "Nav", "Lege"),
+                RoleMapping(Direction.IN, "BehandlerKrav", "OppgjorsMelding", "Behandler", "KontrollUtbetaler"),
+                RoleMapping(Direction.IN, EBMS_SERVICE_URI, ACKNOWLEDGMENT_ACTION, "Sender", "Receiver")
+            )
+        )
+        assertEquals(listOf("BehandlerKrav", "Legemelding", "Sykmelding"), catalogue.services)
+        assertEquals(emptyList(), ValidRoles(emptyList()).services)
+    }
+
+    @Test
     fun `every role mapping has a matching process config for the sending role`() {
         val sql = javaClass.getResource("/db/migration/R__init_process_config.sql")!!.readText()
         val processConfigKeys = Regex("""\(\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'""")

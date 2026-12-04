@@ -44,5 +44,18 @@ CPA-import krever kilde-CPA-ID-er og kan kun opprette nye oppføringer.
 
 Tilganger, revisjon og endringshistorikk lagres i samme transaksjon. Historikken
 inneholder tidligere og nye tjenester, aktør, tidspunkt og kilde. Kalleren må
-levere en betrodd aktøridentifikator, aldri et tilgangstoken. Kontroll mot
-tjenestekatalogen og autentisering legges til i egne steg.
+levere en betrodd aktøridentifikator, aldri et tilgangstoken.
+
+`ValidRoles.services` gir en sortert liste over unike forretningstjenester fra
+`valid-roles.yaml`. `HerServiceAuthorizationService` kontrollerer tjenestetilgang
+for avsenders HER ved innkommende meldinger og mottakers HER ved utgående meldinger.
+Kontrollen beholder eksisterende service/action- og innkommende rollekontroller;
+utgående roller utledes fortsatt fra katalogen av den eksisterende AR-flyten.
+Partneren må ha nøyaktig én HER-ID med en positiv numerisk verdi.
+
+Manglende tilgang gir en recoverable `DELIVERY_FAILURE` slik at meldingen kan
+forsøkes på nytt etter at tilgang er gitt. Gyldige `Acknowledgment`- og
+`MessageError`-signaler er unntatt tjenestetilgangskontrollen. Databasefeil
+propageres, og tolkes ikke som manglende tilgang. Autorisasjonstjenesten er
+foreløpig ikke koblet til AR-validering; dette og autentiserte administrative
+endepunkter legges til i senere steg.
