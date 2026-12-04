@@ -29,3 +29,20 @@ Ved meldingsvalidering sjekkes service og action per retning mot `src/main/resou
 ## Database
 
 Bruker Oracle (legacy, via Vault) og PostgreSQL. Skjemamigrering håndteres av Flyway.
+
+### Tjenestetilganger per HER
+
+`HerServiceAuthorizationRepository` lagrer varige tjenestetilganger i PostgreSQL,
+uavhengig av CPA-er og Adresseregisteret-cachen. Denne lagringen er foreløpig ikke
+koblet til meldingsvalidering eller administrative endepunkter.
+
+En oppdatering erstatter hele tjenestesettet og krever forventet revisjon.
+`expectedRevision = null` oppretter kun nye HER-oppføringer; en eksisterende
+oppføring gir revisjonskonflikt. Et tomt tjenestesett beholdes som en eksplisitt
+tilbakekalling, slik at senere CPA-import ikke kan gjenopprette tilgangene.
+CPA-import krever kilde-CPA-ID-er og kan kun opprette nye oppføringer.
+
+Tilganger, revisjon og endringshistorikk lagres i samme transaksjon. Historikken
+inneholder tidligere og nye tjenester, aktør, tidspunkt og kilde. Kalleren må
+levere en betrodd aktøridentifikator, aldri et tilgangstoken. Kontroll mot
+tjenestekatalogen og autentisering legges til i egne steg.
