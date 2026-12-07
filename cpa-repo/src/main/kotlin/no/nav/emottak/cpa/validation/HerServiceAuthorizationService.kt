@@ -21,18 +21,18 @@ class HerServiceAuthorizationService(
         if (request.direction == Direction.IN) {
             request.validateIncomingRoles(validRoles)
         }
-        val partner = when (request.direction) {
+        val externalParty = when (request.direction) {
             Direction.IN -> request.addressing.from
             Direction.OUT -> request.addressing.to
         }
-        val identifiers = partner.partyId.filter { it.type == PartyTypeEnum.HER.type }
+        val identifiers = externalParty.partyId.filter { it.type == PartyTypeEnum.HER.type }
         if (identifiers.size != 1) {
-            throw CpaValidationException("Melding må ha nøyaktig én HER-ID for partner, fant ${identifiers.size}")
+            throw CpaValidationException("Melding må ha nøyaktig én HER-ID for samhandler, fant ${identifiers.size}")
         }
         val value = identifiers.single().value
         val herId = value.takeIf { it.isNotEmpty() && it.all { digit -> digit in '0'..'9' } }
             ?.toLongOrNull()?.takeIf { it > 0 }
-            ?: throw CpaValidationException("Partnerens HER-ID er ikke et gyldig positivt heltall", recoverable = false)
+            ?: throw CpaValidationException("Samhandlerens HER-ID er ikke et gyldig positivt heltall", recoverable = false)
         if (!repository.hasService(herId, request.addressing.service)) {
             throw HerServicePermissionDeniedException(herId, request.addressing.service)
         }
