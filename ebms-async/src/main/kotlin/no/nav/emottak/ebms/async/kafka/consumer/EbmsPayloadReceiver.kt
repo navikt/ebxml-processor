@@ -3,8 +3,8 @@ package no.nav.emottak.ebms.async.kafka.consumer
 import io.github.nomisRev.kafka.receiver.AutoOffsetReset
 import io.github.nomisRev.kafka.receiver.KafkaReceiver
 import io.github.nomisRev.kafka.receiver.ReceiverSettings
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.map
+import no.nav.emottak.ebms.async.configuration.NormalReceiverProcessing
+import no.nav.emottak.ebms.async.configuration.config
 import no.nav.emottak.ebms.async.configuration.toProperties
 import no.nav.emottak.ebms.async.log
 import no.nav.emottak.ebms.async.processing.MessageFilterService
@@ -16,7 +16,8 @@ import kotlin.time.Duration.Companion.seconds
 suspend fun startPayloadReceiver(
     topic: String,
     kafka: Kafka,
-    messageFilterService: MessageFilterService
+    messageFilterService: MessageFilterService,
+    processing: NormalReceiverProcessing = config().normalReceiverProcessing
 ) {
     log.info("Starting payload message receiver on topic $topic")
     val receiverSettings: ReceiverSettings<String, ByteArray> =
@@ -33,8 +34,11 @@ suspend fun startPayloadReceiver(
     KafkaReceiver(receiverSettings)
         .receive(topic)
         .recoverConsumerRebalances()
-        .map { record ->
-            messageFilterService.filterMessage(record)
-            record.offset.acknowledge()
-        }.collect()
+        .processConcurrently(processing, messageFilterService::filterMessage) { record, failure ->
+            if (!config().kafkaErrorQueue.active) throw failure
+            messageFilterService.failedMessageKafkaHandler.sendToRetryQueueIncoming(
+                record,
+                "Normal receiver fallback: ${failure.javaClass.simpleName}"
+            )
+        }
 }
