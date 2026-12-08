@@ -11,6 +11,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import no.nav.emottak.ebms.async.configuration.config
 import no.nav.emottak.ebms.async.kafka.consumer.RetryConsumer
@@ -42,6 +43,7 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.slf4j.MDC
 import java.time.Duration
 import java.util.Properties
 import java.util.UUID
@@ -104,8 +106,14 @@ class RetryConsumerTest {
             val release = CompletableDeferred<Unit>()
             val batch = async {
                 owner.consume(1) {
+                    assertEquals(topic, MDC.get("kafka_topic"))
+                    assertEquals("true", MDC.get("is_retry"))
                     entered.complete(Unit)
                     release.await()
+                    withContext(Dispatchers.Default) {
+                        assertEquals(topic, MDC.get("kafka_topic"))
+                        assertEquals("true", MDC.get("is_retry"))
+                    }
                 }
             }
             entered.await()

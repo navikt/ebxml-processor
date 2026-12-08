@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.map
 import no.nav.emottak.ebms.async.configuration.toProperties
 import no.nav.emottak.ebms.async.log
 import no.nav.emottak.ebms.async.processing.MessageFilterService
+import no.nav.emottak.ebms.async.util.withKafkaLoggingContext
 import no.nav.emottak.utils.config.Kafka
 import org.apache.kafka.common.serialization.ByteArrayDeserializer
 import org.apache.kafka.common.serialization.StringDeserializer
@@ -34,7 +35,9 @@ suspend fun startSignalReceiver(
         .receive(topic)
         .recoverConsumerRebalances()
         .map { record ->
-            messageFilterService.filterMessage(record)
-            record.offset.acknowledge()
+            withKafkaLoggingContext(record, isRetry = false) {
+                messageFilterService.filterMessage(record)
+                record.offset.acknowledge()
+            }
         }.collect()
 }

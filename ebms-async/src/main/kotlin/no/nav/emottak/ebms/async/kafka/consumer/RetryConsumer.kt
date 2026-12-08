@@ -14,6 +14,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import no.nav.emottak.ebms.async.leadership.BackgroundJobUnavailable
+import no.nav.emottak.ebms.async.util.withKafkaLoggingContext
 import org.apache.kafka.clients.consumer.CommitFailedException
 import org.apache.kafka.clients.consumer.Consumer
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener
@@ -199,7 +200,11 @@ class RetryConsumer(
         batchEpoch: Long,
         record: ConsumerRecord<String, ByteArray>
     ) = supervisorScope {
-        val work = async(Dispatchers.IO) { batch.processor(record) }
+        val work = async(Dispatchers.IO) {
+            withKafkaLoggingContext(record, isRetry = true) {
+                batch.processor(record)
+            }
+        }
         try {
             while (!work.isCompleted) {
                 checkBatch(batch, batchEpoch)
