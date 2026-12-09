@@ -66,6 +66,7 @@ spec:
     inbound:
       rules:
         - application: smtp-transport
+        - application: emottak-monitor
   env:
     - name: JDK_JAVA_OPTIONS
       value: "-XX:MaxRAMPercentage=75.0"
