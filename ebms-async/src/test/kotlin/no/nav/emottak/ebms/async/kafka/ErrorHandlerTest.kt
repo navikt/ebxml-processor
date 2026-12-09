@@ -1,7 +1,6 @@
 package no.nav.emottak.ebms.async.kafka
 
 import io.github.nomisRev.kafka.receiver.ReceiverRecord
-import io.kotest.matchers.shouldBe
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.mockk.coEvery
 import io.mockk.coVerify
