@@ -1,6 +1,7 @@
 package no.nav.emottak.ebms.async.kafka
 
 import io.github.nomisRev.kafka.receiver.ReceiverRecord
+import io.kotest.matchers.shouldBe
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -99,6 +100,7 @@ class ErrorHandlerTest {
 
                 errorHandler.sendToRetry(newRecord(skipUuid.toString()), direction = Direction.IN, nextRetryTime = Instant.now().toString())
                 retryService.consumeRetryQueueIncoming(1, messageFilterService::filterMessage)
+                assertTrue(processedMessages.size == 2, "Etter behandling av skipUuid skal antallet prosesserte meldinger ikke ha økt")
                 coVerify(exactly = 1) { skipRetryRepository.delete(skipUuid.toString()) }
                 coVerify(exactly = 1) {
                     eventRegistrationService.registerEvent(
