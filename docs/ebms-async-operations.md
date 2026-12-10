@@ -3,8 +3,9 @@
 ## Ownership and delivery
 
 The normal signal, payload, and outgoing-payload receivers run on every pod.
-Kafka assigns partitions within their existing consumer groups. Concurrency is
-limited by the actual partition count, not the replica count.
+Kafka assigns partitions within their existing consumer groups. Extra pods only
+receive work when partitions are available; each normal receiver also processes
+independent records concurrently within its assigned partitions.
 
 Nais elects one pod to run both retry consumers, the pending-ACK resend job,
 and database payload cleanup. Cleanup timers remain active on every pod, but
@@ -39,6 +40,49 @@ take precedence. No group IDs or offsets are reset during deployment.
 When a partition has no committed offset, the selected reset boundary is
 persisted before fetching, so a leader change before the first processed record
 does not select a later `latest` boundary and skip intervening arrivals.
+
+## Parallel normal receivers
+
+Signal, incoming payload, and outgoing payload receivers each admit up to four
+records concurrently per pod, including within a single partition. The window
+is bounded and starts processing immediately; it does not wait for a full batch.
+Retry consumers and their batch limits are unchanged.
+
+Settings are shared by the three normal receivers:
+
+| Environment variable | Default | Meaning |
+| --- | --- | --- |
+| `NORMAL_RECEIVER_CONCURRENCY` | `4` | Maximum admitted records per receiver per pod |
+| `NORMAL_RECEIVER_PROCESSING_TIMEOUT` | `180s` | Cooperative deadline for processing one admitted record |
+
+Three active receivers can therefore admit up to twelve records per pod.
+Worker admission waiting is outside the processing deadline. Kafka
+acknowledgements are made in delivery order only after processing, or confirmed
+publication to the matching retry topic. A completed later record cannot advance
+an offset past unfinished work. Completed records retain their admission slot
+until acknowledged; a slow earlier record can temporarily stall the window.
+Set concurrency to `1` to restore sequential normal processing.
+
+Uncaught per-record errors and processing timeouts are forwarded to the incoming
+or outgoing retry topic using the original key, bytes, and headers. Existing
+business retry decisions still handle ordinary business failures. If retry
+publication fails or that direction's retry queue is disabled, the receiver
+fails rather than acknowledging the failed record or later offsets.
+
+Timeouts cancel and await processing before attempting fallback publication.
+Shutdown cancellation does not publish a fallback. JDBC/XML work and other
+non-cancellable operations may exceed the deadline; this is not a hard kill or
+permission to run a retry alongside an uncancelled original. External sends
+completed before cancellation or an uncertain publication can still duplicate.
+
+Independent messages may complete out of order. Within each shared service
+instance, incoming duplicates with the same CPA/conversation/message identity,
+outgoing duplicates with the same message ID, and identical signal messages are
+serialized around business processing. Locks are released after failure or
+cancellation and removed when no callers remain. These are per-pod locks, not
+cross-pod deduplication or ordering guarantees between different topics.
+Dependent messages still require appropriate downstream handling; for example,
+an ACK with no pending-message entry is currently ignored.
 
 ## Operator requests
 
