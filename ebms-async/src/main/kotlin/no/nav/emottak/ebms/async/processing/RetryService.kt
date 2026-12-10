@@ -14,6 +14,7 @@ import no.nav.emottak.ebms.async.kafka.consumer.retryCount
 import no.nav.emottak.ebms.async.kafka.consumer.retryCounter
 import no.nav.emottak.ebms.async.log
 import no.nav.emottak.ebms.async.util.EventRegistrationService
+import no.nav.emottak.ebms.async.util.withKafkaLoggingContext
 import no.nav.emottak.ebms.model.signer
 import no.nav.emottak.ebms.validation.CPAValidationService
 import no.nav.emottak.message.exception.EbmsException
@@ -68,7 +69,9 @@ class RetryService(
 
             recordBatch.forEach { record ->
                 if (seenKeys.add(record.key())) {
-                    processor(record)
+                    withKafkaLoggingContext(record, isRetry = true) {
+                        processor(record)
+                    }
                     processed++
                 } else {
                     skippedDuplicates++
@@ -222,9 +225,11 @@ class RetryService(
             log.info("No record in incoming error queue at offset $offset")
             return
         }
-        log.info("${record.key()} is being re-run.")
-        processor(record)
-        log.info("${record.key()} has been re-run.")
+        withKafkaLoggingContext(record, isRetry = true) {
+            log.info("${record.key()} is being re-run.")
+            processor(record)
+            log.info("${record.key()} has been re-run.")
+        }
     }
 
     /**
@@ -244,9 +249,11 @@ class RetryService(
             log.info("No record in outgoing error queue at offset $offset")
             return
         }
-        log.info("${record.key()} is being re-run.")
-        processor(record)
-        log.info("${record.key()} has been re-run.")
+        withKafkaLoggingContext(record, isRetry = true) {
+            log.info("${record.key()} is being re-run.")
+            processor(record)
+            log.info("${record.key()} has been re-run.")
+        }
     }
 
     private suspend fun processRetryRecord(

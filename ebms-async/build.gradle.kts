@@ -34,6 +34,7 @@ dependencies {
     implementation(libs.flyway.core)
     implementation(libs.bundles.exposed)
     implementation(libs.bundles.logging)
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-slf4j")
     implementation(libs.bundles.prometheus)
     implementation(libs.apache.santuario)
     implementation(libs.kotlin.kafka)
