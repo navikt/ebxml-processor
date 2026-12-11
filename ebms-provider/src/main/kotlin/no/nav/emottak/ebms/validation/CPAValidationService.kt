@@ -4,7 +4,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import no.nav.emottak.ebms.CpaRepoClient
 import no.nav.emottak.ebms.model.validateSignature
+import no.nav.emottak.message.exception.CpaNotFoundException
 import no.nav.emottak.message.exception.EbmsException
+import no.nav.emottak.message.exception.isCpaNotFoundException
 import no.nav.emottak.message.model.Direction
 import no.nav.emottak.message.model.Direction.IN
 import no.nav.emottak.message.model.Direction.OUT
@@ -80,7 +82,10 @@ open class CPAValidationService(
     }
 
     open fun validateResult(validationResult: ValidationResult, message: EbmsMessage, checkSignature: Boolean): ValidationResult {
-        if (!validationResult.valid()) throw EbmsException(validationResult.error!!)
+        if (!validationResult.valid()) {
+            if (validationResult.isCpaNotFoundException()) throw CpaNotFoundException(validationResult)
+            throw EbmsException(validationResult.error!!)
+        }
         if (checkSignature) {
             try {
                 message.validateSignature(validationResult.payloadProcessing!!.signingCertificate, clock)

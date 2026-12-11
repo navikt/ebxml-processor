@@ -1,6 +1,9 @@
 package no.nav.emottak.cpa
 
 import com.nimbusds.jwt.SignedJWT
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.call.body
@@ -38,8 +41,10 @@ import no.nav.emottak.cpa.nhn.adresseregisteret.model.CommunicationParty
 import no.nav.emottak.cpa.persistence.CPARepository
 import no.nav.emottak.cpa.persistence.PreferredSource
 import no.nav.emottak.cpa.persistence.gammel.PartnerRepository
+import no.nav.emottak.cpa.util.EventRegistrationService
 import no.nav.emottak.cpa.util.EventRegistrationServiceFake
 import no.nav.emottak.cpa.validation.AdresseregisterValidator
+import no.nav.emottak.message.exception.isCpaNotFoundException
 import no.nav.emottak.message.model.Direction
 import no.nav.emottak.message.model.EmailAddress
 import no.nav.emottak.message.model.ErrorCode
@@ -59,6 +64,7 @@ import no.nav.emottak.utils.common.model.Party
 import no.nav.emottak.utils.common.model.PartyId
 import no.nav.emottak.utils.common.zoneOslo
 import no.nav.emottak.utils.environment.getEnvVar
+import no.nav.emottak.utils.kafka.model.EventType
 import no.nav.emottak.utils.serialization.LENIENT_JSON_PARSER
 import no.nav.emottak.validering.sertifikat.SertifikatValidator
 import no.nav.security.mock.oauth2.MockOAuth2Server
@@ -84,16 +90,26 @@ import kotlin.uuid.Uuid
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class CPARepoIntegrationTest : PostgresOracleTest() {
     val eventRegistrationService = EventRegistrationServiceFake()
+    val eventMockService: EventRegistrationService = mockk(relaxed = true)
     private val sertifikatValidatorMock: SertifikatValidator = mockk(relaxed = true)
     private lateinit var cpaRepositoryMock: CPARepository
     private lateinit var partnerRepositoryMock: PartnerRepository
 
-    private fun <T> cpaRepoTestApp(testBlock: suspend ApplicationTestBuilder.() -> T) = testApplication {
+    private fun <T> cpaRepoTestApp(
+        eventService: EventRegistrationService = eventRegistrationService,
+        testBlock: suspend ApplicationTestBuilder.(HttpClient) -> T
+    ) = testApplication {
+        val cpaRepoHttpClient = createClient {
+            install(ContentNegotiation) {
+                jsonLenient()
+            }
+            installCpaRepoAuthentication()
+        }
         application(
             cpaApplicationModule(
                 postgres,
                 oracle.dataSource,
-                eventRegistrationService,
+                eventService,
                 AdresseregisterValidator(
                     HttpClient(getFakeNhnAdresseregisterEngine()) {
                         install(ContentNegotiation) {
@@ -104,7 +120,7 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
                 sertifikatValidatorMock
             )
         )
-        testBlock()
+        testBlock(cpaRepoHttpClient)
     }
 
     private fun <T> validateCpaMockTestApp(testBlock: suspend ApplicationTestBuilder.() -> T) = testApplication {
@@ -143,7 +159,7 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     private val mockOAuth2Server = MockOAuth2Server().also { it.start(port = 3344) }
 
     @Test
-    fun `Hent sertifikat for signatursjekk`() = cpaRepoTestApp {
+    fun `Hent sertifikat for signatursjekk`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val request = SignatureDetailsRequest(
             cpaId = "nav:qass:35065", // TODO endres hvis/når respons fra getCpa ikke lenger er hardkodet
             partyType = "HER",
@@ -153,13 +169,7 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
             action = "OppgjorsMelding"
         )
 
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-        }
-
-        val response = httpClient.post("/signing/certificate") {
+        val response = cpaRepoHttpClient.post("/signing/certificate") {
             setBody(request)
             contentType(Json)
         }
@@ -170,15 +180,9 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Test egenandelfritak partyTo PartyFrom resolve`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
+    fun `Test egenandelfritak partyTo PartyFrom resolve`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val response = runValidateCpa(
-            httpClient,
+            cpaRepoHttpClient,
             Addressing(
                 Party(listOf(PartyId("HER", "79768")), "Frikortregister"),
                 Party(listOf(PartyId("HER", "8090595")), "Utleverer"),
@@ -197,15 +201,9 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Utgaende svar til mottaker med HTTP-kanal gir HTTP-endepunkt`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
+    fun `Utgaende svar til mottaker med HTTP-kanal gir HTTP-endepunkt`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val response = runValidateCpa(
-            httpClient,
+            cpaRepoHttpClient,
             Addressing(
                 Party(listOf(PartyId("HER", "8090595")), "Utleverer"),
                 Party(listOf(PartyId("HER", "79768")), "Frikortregister"),
@@ -223,16 +221,10 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    @Disabled // TODO denne testen kan innkommenteres når alle meldinger, også dem uten CPA skal validers mot AR
-    fun `Validation of certificate given by AR when cpa does not exist`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
+    @Disabled // TODO denne testen kan innkommenteres når alle meldinger, også dem uten CPA skal valideres mot AR
+    fun `Validation of certificate given by AR when cpa does not exist`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val response = runValidateCpa(
-            httpClient,
+            cpaRepoHttpClient,
             Addressing(
                 Party(listOf(PartyId("HER", "79768")), "Frikortregister"),
                 Party(listOf(PartyId("HER", "8141253")), "Behandler"),
@@ -249,16 +241,10 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    @Disabled // TODO denne testen kan innkommenteres når alle meldinger, også dem uten CPA skal validers mot AR
-    fun `Validation of edi address given by AR when cpa does not exist`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
+    @Disabled // TODO denne testen kan innkommenteres når alle meldinger, også dem uten CPA skal valideres mot AR
+    fun `Validation of edi address given by AR when cpa does not exist`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val response = runValidateCpa(
-            httpClient,
+            cpaRepoHttpClient,
             Addressing(
                 Party(listOf(PartyId("HER", "79768")), "Frikortregister"),
                 Party(listOf(PartyId("HER", "8141253")), "Behandler"),
@@ -278,15 +264,9 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Bytt from og to - role service action matcher ikke`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
+    fun `Bytt from og to - role service action matcher ikke`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val response = runValidateCpa(
-            httpClient,
+            cpaRepoHttpClient,
             Addressing(
                 Party(listOf(PartyId("HER", "8090595")), "Utleverer"),
                 Party(listOf(PartyId("HER", "79768")), "Frikortregister"),
@@ -310,15 +290,9 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Test hente epost`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
+    fun `Test hente epost`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val response = runValidateCpa(
-            httpClient,
+            cpaRepoHttpClient,
             Addressing(
                 Party(listOf(PartyId("HER", "79768")), "KontrollUtbetaler"),
                 Party(listOf(PartyId("HER", "8090595")), "Utleverer"),
@@ -338,15 +312,9 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Test hente epost - flere ChannelId'er og flere endpoints (epostadresser)`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
+    fun `Test hente epost - flere ChannelId'er og flere endpoints (epostadresser)`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val response = runValidateCpa(
-            httpClient,
+            cpaRepoHttpClient,
             Addressing(
                 Party(listOf(PartyId("HER", "79768")), "KontrollUtbetaler"),
                 Party(listOf(PartyId("HER", "8090595")), "Utleverer"),
@@ -410,14 +378,8 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Hent cpaId map`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-        }
-
-        val responseMedAlle = httpClient.get("/cpa/timestamps")
+    fun `Hent cpaId map`() = cpaRepoTestApp { cpaRepoHttpClient ->
+        val responseMedAlle = cpaRepoHttpClient.get("/cpa/timestamps")
         assertEquals(HttpStatusCode.OK, responseMedAlle.status)
         val responseMapAlle = responseMedAlle.body<Map<String, String>>()
         assertEquals(3, responseMapAlle.size, "Forventer alle tre timestamps")
@@ -436,13 +398,8 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Hent cpaId map - med CPA-id i header`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-        }
-        val responseMedEn = httpClient.get("/cpa/timestamps") {
+    fun `Hent cpaId map - med CPA-id i header`() = cpaRepoTestApp { cpaRepoHttpClient ->
+        val responseMedEn = cpaRepoHttpClient.get("/cpa/timestamps") {
             headers {
                 header("cpaIds", "nav:qass:35065")
             }
@@ -465,59 +422,35 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Henter latest updated timestamp (deprecated endpoint - redirected)`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
-        val latestTimestamp = setupLatestTimestampsTest(httpClient)
-        val responseMedSiste = httpClient.get("/cpa/timestamps/latest")
+    fun `Henter latest updated timestamp (deprecated endpoint - redirected)`() = cpaRepoTestApp { cpaRepoHttpClient ->
+        val latestTimestamp = setupLatestTimestampsTest(cpaRepoHttpClient)
+        val responseMedSiste = cpaRepoHttpClient.get("/cpa/timestamps/latest")
         assertEquals("/cpa/timestamps/last_updated/latest", responseMedSiste.request.url.encodedPath)
         assertEquals(latestTimestamp.toString(), responseMedSiste.bodyAsText())
     }
 
     @Test
-    fun `Henter latest updated timestamp`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
-        val latestTimestamp = setupLatestTimestampsTest(httpClient)
-        val responseMedSiste = httpClient.get("/cpa/timestamps/last_updated/latest")
+    fun `Henter latest updated timestamp`() = cpaRepoTestApp { cpaRepoHttpClient ->
+        val latestTimestamp = setupLatestTimestampsTest(cpaRepoHttpClient)
+        val responseMedSiste = cpaRepoHttpClient.get("/cpa/timestamps/last_updated/latest")
         assertEquals(latestTimestamp.toString(), responseMedSiste.bodyAsText())
     }
 
     @Test
-    fun `Henter timestamps map (deprecated endpoint - redirected)`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
+    fun `Henter timestamps map (deprecated endpoint - redirected)`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val updatedTimestamp = Instant.now().minus(1, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS)
-        postCpaRequest(httpClient, updatedTimestamp, "nav-qass-35065.xml")
+        postCpaRequest(cpaRepoHttpClient, updatedTimestamp, "nav-qass-35065.xml")
 
-        val response = httpClient.get("/cpa/timestamps")
+        val response = cpaRepoHttpClient.get("/cpa/timestamps")
         assertEquals("/cpa/timestamps/last_updated", response.request.url.encodedPath)
     }
 
     @Test
-    fun `Henter timestamps map`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
+    fun `Henter timestamps map`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val updatedTimestamp = Instant.now().minus(1, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS)
-        postCpaRequest(httpClient, updatedTimestamp, "nav-qass-35065.xml")
+        postCpaRequest(cpaRepoHttpClient, updatedTimestamp, "nav-qass-35065.xml")
 
-        val response = httpClient.get("/cpa/timestamps/last_updated")
+        val response = cpaRepoHttpClient.get("/cpa/timestamps/last_updated")
         val responseMap = response.body<Map<String, String>>()
         assertNotNull(responseMap)
         assertEquals(
@@ -538,14 +471,9 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Get cpa with ID should return CPA`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-        }
-
-        val response = httpClient.get("/cpa/nav:qass:35065")
+    fun `Get cpa with ID should return CPA`() = cpaRepoTestApp { cpaRepoHttpClient ->
+        val response = cpaRepoHttpClient.get("/cpa/nav:qass:35065")
+        response.status shouldBe HttpStatusCode.OK
         assertTrue(
             StringUtils.isNotBlank(response.bodyAsText()),
             "Response can't be null or blank"
@@ -553,13 +481,14 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `messagingCharacteristics endpoint should return MessagingCharacteristicsResponse`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-        }
+    fun `Get cpa with non-existing ID should return 404 NotFound`() = cpaRepoTestApp { cpaRepoHttpClient ->
+        val response = cpaRepoHttpClient.get("/cpa/nav:qass:12345")
+        response.status shouldBe HttpStatusCode.NotFound
+        response.bodyAsText() shouldContain "Fant ikke CPA"
+    }
 
+    @Test
+    fun `messagingCharacteristics endpoint should return MessagingCharacteristicsResponse`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val messagingCharacteristicsRequest = MessagingCharacteristicsRequest(
             requestId = Uuid.random().toString(),
             cpaId = "nav:qass:35065",
@@ -569,7 +498,7 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
             action = "OppgjorsMelding"
         )
 
-        val response = httpClient.post("/cpa/messagingCharacteristics") {
+        val response = cpaRepoHttpClient.post("/cpa/messagingCharacteristics") {
             setBody(messagingCharacteristicsRequest)
             contentType(Json)
         }
@@ -599,13 +528,7 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 //
 //    @Test
-//    fun `messagingCharacteristics endpoint should return NotFound if CPA is not found`() = cpaRepoTestApp {
-//        val httpClient = createClient {
-//            install(ContentNegotiation) {
-//                jsonLenient()
-//            }
-//        }
-//
+//    fun `messagingCharacteristics endpoint should return NotFound if CPA is not found`() = cpaRepoTestApp { cpaRepoHttpClient ->
 //        val messagingCharacteristicsRequest = MessagingCharacteristicsRequest(
 //            requestId = Uuid.random().toString(),
 //            cpaId = "no:such:cpa",
@@ -615,7 +538,7 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
 //            action = "OppgjorsMelding"
 //        )
 //
-//        val response = httpClient.post("/cpa/messagingCharacteristics") {
+//        val response = cpaRepoHttpClient.post("/cpa/messagingCharacteristics") {
 //            setBody(messagingCharacteristicsRequest)
 //            contentType(Json)
 //        }
@@ -625,13 +548,7 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
 
     @Test
     @Disabled
-    fun `messagingCharacteristics endpoint should return BadRequest if no valid sender party found for service and action`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-        }
-
+    fun `messagingCharacteristics endpoint should return BadRequest if no valid sender party found for service and action`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val messagingCharacteristicsRequest = MessagingCharacteristicsRequest(
             requestId = Uuid.random().toString(),
             cpaId = "nav:qass:35065",
@@ -641,7 +558,7 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
             action = "NoSuchAction"
         )
 
-        val response = httpClient.post("/cpa/messagingCharacteristics") {
+        val response = cpaRepoHttpClient.post("/cpa/messagingCharacteristics") {
             setBody(messagingCharacteristicsRequest)
             contentType(Json)
         }
@@ -650,18 +567,13 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Should require valid token`() = cpaRepoTestApp {
+    fun `Should require valid token`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val token = mockOAuth2Server
             .issueToken(
                 AZURE_AD_AUTH,
                 "testUser"
             )
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-        }
-        val response = httpClient.get("/whoami") {
+        val response = cpaRepoHttpClient.get("/whoami") {
             header(
                 "Authorization",
                 "Bearer " + token.serialize()
@@ -695,19 +607,12 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `validateCpa should update CPA's last used date`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
-
-        var lastUsedMap = getLastUsedMap(httpClient)
+    fun `validateCpa should update CPA's last used date`() = cpaRepoTestApp { cpaRepoHttpClient ->
+        var lastUsedMap = getLastUsedMap(cpaRepoHttpClient)
         assertNull(lastUsedMap["nav:qass:31162"]) // Never used
 
         runValidateCpa(
-            httpClient,
+            cpaRepoHttpClient,
             Addressing(
                 Party(listOf(PartyId("HER", "79768")), "KontrollUtbetaler"),
                 Party(listOf(PartyId("HER", "8090595")), "Utleverer"),
@@ -717,7 +622,7 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
             "nav:qass:31162"
         )
 
-        lastUsedMap = getLastUsedMap(httpClient)
+        lastUsedMap = getLastUsedMap(cpaRepoHttpClient)
         val cpaLastUsed = lastUsedMap["nav:qass:31162"]
         assertNotNull(cpaLastUsed) // Now it's been used
 
@@ -730,15 +635,8 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `last used should not be null after CPA update`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
-
-        var response = httpClient.get("/cpa/nav:qass:31162")
+    fun `last used should not be null after CPA update`() = cpaRepoTestApp { cpaRepoHttpClient ->
+        var response = cpaRepoHttpClient.get("/cpa/nav:qass:31162")
         assertEquals(HttpStatusCode.OK, response.status)
         assertTrue(
             StringUtils.isNotBlank(response.bodyAsText()),
@@ -747,7 +645,7 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
 
         // ValidateCpa sets the lastUsed timestamp
         runValidateCpa(
-            httpClient,
+            cpaRepoHttpClient,
             Addressing(
                 Party(listOf(PartyId("HER", "79768")), "KontrollUtbetaler"),
                 Party(listOf(PartyId("HER", "8090595")), "Utleverer"),
@@ -758,7 +656,7 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
         )
 
         // Verify that lastUsed is set
-        var lastUsedMap = getLastUsedMap(httpClient)
+        var lastUsedMap = getLastUsedMap(cpaRepoHttpClient)
         val cpaLastUsed = lastUsedMap["nav:qass:31162"]
         assertNotNull(cpaLastUsed)
         val timezone = ZoneId.of("Europe/Oslo")
@@ -768,16 +666,16 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
 
         // Update the CPA
         val updatedTimestamp = Instant.now()
-        postCpaRequest(httpClient, updatedTimestamp, "nav-qass-31162.xml")
+        postCpaRequest(cpaRepoHttpClient, updatedTimestamp, "nav-qass-31162.xml")
 
         // Verify that lastUsed is not null, and is the same timestamp as previously
-        lastUsedMap = getLastUsedMap(httpClient)
+        lastUsedMap = getLastUsedMap(cpaRepoHttpClient)
         assertNotNull(lastUsedMap["nav:qass:31162"], "CPA 31162 should not be null after an update")
         val cpaLastUsedTimestamp2 = LocalDateTime.parse(cpaLastUsed, DateTimeFormatter.ISO_OFFSET_DATE_TIME)
         assertEquals(cpaLastUsedTimestamp1, cpaLastUsedTimestamp2)
 
         // Verify that we still can retrieve the CPA
-        response = httpClient.get("/cpa/nav:qass:31162")
+        response = cpaRepoHttpClient.get("/cpa/nav:qass:31162")
         assertEquals(HttpStatusCode.OK, response.status)
         assertTrue(
             StringUtils.isNotBlank(response.bodyAsText()),
@@ -877,16 +775,9 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Get the communicationparty from AR with herId should return partners information`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
-
+    fun `Get the communicationparty from AR with herId should return partners information`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val url = "/cpa/adresseregister/her/8141253"
-        val response = httpClient.get(url)
+        val response = cpaRepoHttpClient.get(url)
         response.body<CommunicationParty>()
 
         assertEquals(HttpStatusCode.OK, response.status)
@@ -894,16 +785,9 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Get the signing certificate from AR with herId should return signing certificate information`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
-
+    fun `Get the signing certificate from AR with herId should return signing certificate information`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val url = "/cpa/adresseregister/her/8141253/signing"
-        val response = httpClient.get(url)
+        val response = cpaRepoHttpClient.get(url)
         val signCertificate = response.body<Certificate>()
         log.info(" ${signCertificate.certificateValue} ")
 
@@ -912,16 +796,9 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Get the encryption certificate from AR with herId should return encryption certificate information`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
-
+    fun `Get the encryption certificate from AR with herId should return encryption certificate information`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val url = "/cpa/adresseregister/her/8141253/encryption"
-        val response = httpClient.get(url)
+        val response = cpaRepoHttpClient.get(url)
         val encryptCertificate = response.body<Certificate>()
         log.info(" ${encryptCertificate.certificateValue} ")
 
@@ -930,14 +807,8 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Get Partner information from AR`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
-        val response = httpClient.get("/cpa/nav:qass:350652")
+    fun `Get Partner information from AR`() = cpaRepoTestApp { cpaRepoHttpClient ->
+        val response = cpaRepoHttpClient.get("/cpa/nav:qass:350652")
         if (response.status == HttpStatusCode.NotFound) {
             log.info("Cpa fins ikke!")
             assertEquals(HttpStatusCode.NotFound, response.status)
@@ -950,7 +821,7 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
     }
 
     @Test
-    fun `Validate signature sertifikat from AR when Cpa does not exist`() = cpaRepoTestApp {
+    fun `Validate signature sertifikat from AR when Cpa does not exist`() = cpaRepoTestApp { cpaRepoHttpClient ->
         val request = SignatureDetailsRequest(
             cpaId = "no:such:cpa", // TODO endres hvis/når respons fra getCpa ikke lenger er hardkodet
             partyType = "HER",
@@ -960,14 +831,7 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
             action = "OppgjorsMelding"
         )
 
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-            installCpaRepoAuthentication()
-        }
-
-        val response = httpClient.post("/signing/certificate") {
+        val response = cpaRepoHttpClient.post("/signing/certificate") {
             setBody(request)
             contentType(Json)
         }
@@ -976,6 +840,26 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
         val signingCertificate = createX509Certificate(signatureDetails.certificate)
         assertEquals("6401DC7DE91E1DE1DAA58AB9F71B769C00578FA2", signingCertificate.thumbprint())
         assertEquals(HttpStatusCode.OK, response.status)
+    }
+
+    @Test
+    fun `Validate CPA with non-existing CPA should return HTTP 200 OK with CPA not found error message`() = cpaRepoTestApp(eventMockService) { cpaRepoHttpClient ->
+        clearAllMocks()
+        val response = runValidateCpa(
+            cpaRepoHttpClient,
+            Addressing(
+                Party(listOf(PartyId("HER", "79768")), "Frikortregister"),
+                Party(listOf(PartyId("HER", "8090595")), "Utleverer"),
+                "HarBorgerEgenandelFritak",
+                "EgenandelForesporsel"
+            ),
+            "do:not:exists"
+        )
+        val validationResult = response.body<ValidationResult>()
+        validationResult.error shouldNotBe null
+        validationResult.error!!.isEmpty() shouldBe false
+        validationResult.isCpaNotFoundException() shouldBe true
+        coVerify(exactly = 1) { eventMockService.registerEvent(EventType.CPA_NOT_FOUND_ERROR, any(), any(), any()) }
     }
 
     private fun loadTestCPA(cpaName: String): CollaborationProtocolAgreement {

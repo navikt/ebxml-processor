@@ -97,6 +97,7 @@ class SignalMessageService(
         eventMessageId: String,
         checkSignature: Boolean
     ) {
+        // Alle valideringsfeil utenom validering av signatur skal føre til avbryting av behandlingen:
         val validationResult = cpaValidationService.validateIncomingMessage(message, checkSignature = false)
         if (!checkSignature) return
 
