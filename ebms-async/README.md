@@ -25,6 +25,15 @@ Håndterer asynkron ebXML-meldingstrafikk via Kafka. Konsumerer meldinger fra sm
 | `GET` | `/internal/health/readiness` | Readiness-sjekk |
 | `GET` | `/prometheus` | Prometheus-metrikker |
 
+### Autentiserte endepunkter
+
+Følgende to endepunkter krever machine-to-machine token (`idtyp=app`) med angitte rolle:
+
+| Endepunkt | Påkrevd rolle | Tildelte konsumenter |
+| --- | --- | --- |
+| `GET /api/payloads/{referenceId}` | `payload.read` | `smtp-transport` |
+| `POST /api/retry/incoming/skip` | `retry.skip` | `emottak-monitor` |
+
 ## Kafka
 
 Konsumerer to topics og produserer til to topics, konfigurert via `ebms_kafka_queues.conf`:
