@@ -5,7 +5,6 @@ import no.nav.emottak.ebms.async.log
 import no.nav.emottak.ebms.async.persistence.repository.MessagePendingAckRepository
 import no.nav.emottak.ebms.async.util.EventRegistrationService
 import no.nav.emottak.ebms.validation.CPAValidationService
-import no.nav.emottak.message.exception.CpaNotFoundException
 import no.nav.emottak.message.exception.EbmsException
 import no.nav.emottak.message.model.Acknowledgment
 import no.nav.emottak.message.model.EbmsMessage
@@ -98,6 +97,7 @@ class SignalMessageService(
         eventMessageId: String,
         checkSignature: Boolean
     ) {
+        // Alle valideringsfeil utenom validering av signatur skal føre til avbryting av behandlingen:
         val validationResult = cpaValidationService.validateIncomingMessage(message, checkSignature = false)
         if (!checkSignature) return
 
@@ -108,30 +108,23 @@ class SignalMessageService(
                 checkSignature = true
             )
         } catch (e: EbmsException) {
-            when (e) {
-                is CpaNotFoundException ->
-                    // CPA_NOT_FOUND_ERROR-event already registered in cpa-repo
-                    log.warn(message.marker(), "CPA not found: ${e.message}")
-                else -> {
-                    log.warn(
-                        message.marker(),
-                        "Signature validation failed for signal with requestId <${message.requestId}>, " +
-                            "continuing processing: ${e.message}",
-                        e
+            log.warn(
+                message.marker(),
+                "Signature validation failed for signal with requestId <${message.requestId}>, " +
+                    "continuing processing: ${e.message}",
+                e
+            )
+            eventRegistrationService.registerEvent(
+                eventType = EventType.SIGNATURE_CHECK_FAILED,
+                conversationId = message.conversationId,
+                messageId = eventMessageId,
+                requestId = message.requestId.parseOrGenerateUuid(),
+                eventData = Json.encodeToString(
+                    mapOf(
+                        EventDataType.ERROR_MESSAGE to "Signeringsfeil: ${e.message}"
                     )
-                    eventRegistrationService.registerEvent(
-                        eventType = EventType.SIGNATURE_CHECK_FAILED,
-                        conversationId = message.conversationId,
-                        messageId = eventMessageId,
-                        requestId = message.requestId.parseOrGenerateUuid(),
-                        eventData = Json.encodeToString(
-                            mapOf(
-                                EventDataType.ERROR_MESSAGE to "Signeringsfeil: ${e.message}"
-                            )
-                        )
-                    )
-                }
-            }
+                )
+            )
         }
     }
 }
