@@ -27,6 +27,7 @@ import no.nav.security.token.support.v3.tokenValidationSupport
 import org.testcontainers.containers.PostgreSQLContainer
 import kotlin.use
 import kotlin.uuid.Uuid
+import kotlinx.serialization.json.Json
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation as ClientContentNegotiation
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation as ServerContentNegotiation
 
@@ -197,7 +198,7 @@ suspend fun HttpClient.postWithAuth(
             "Authorization",
             "Bearer ${getToken(audience, role).serialize()}"
         )
-        if (payload != null) { setBody(payload) }
+        if (payload != null) { setBody(Json.encodeToString(payload)) }
         contentType(ContentType.Application.Json)
     }
 }
