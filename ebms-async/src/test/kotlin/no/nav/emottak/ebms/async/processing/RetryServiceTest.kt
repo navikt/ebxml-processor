@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import no.nav.emottak.ebms.async.kafka.consumer.FailedMessageKafkaHandler
 import no.nav.emottak.ebms.async.kafka.consumer.asReceiverRecord
 import no.nav.emottak.ebms.async.kafka.consumer.getRecords
+import no.nav.emottak.ebms.async.persistence.repository.SkipRetryRepository
 import no.nav.emottak.ebms.async.util.EventRegistrationService
 import no.nav.emottak.ebms.model.signer
 import no.nav.emottak.ebms.validation.CPAValidationService
@@ -48,6 +49,7 @@ class RetryServiceTest {
     private lateinit var failedMessageQueue: FailedMessageKafkaHandler
     private lateinit var signalSender: suspend (EbmsDocument, List<no.nav.emottak.message.model.EmailAddress>) -> Unit
     private lateinit var retryService: RetryService
+    private lateinit var skipRetryRepository: SkipRetryRepository
     private lateinit var meterRegistry: SimpleMeterRegistry
 
     @BeforeEach
@@ -56,6 +58,7 @@ class RetryServiceTest {
         cpaValidationService = mockk()
         eventRegistrationService = mockk<EventRegistrationService>()
         failedMessageQueue = mockk<FailedMessageKafkaHandler>()
+        skipRetryRepository = mockk<SkipRetryRepository>()
         meterRegistry = SimpleMeterRegistry()
         every { failedMessageQueue.meterRegistry } returns meterRegistry
         signalSender = mockk()
@@ -83,6 +86,7 @@ class RetryServiceTest {
             cpaValidationService,
             eventRegistrationService,
             failedMessageQueue,
+            skipRetryRepository,
             signalSender
         )
     }

@@ -13,6 +13,7 @@ import no.nav.emottak.ebms.async.kafka.consumer.getRetryOutgoingRecord
 import no.nav.emottak.ebms.async.kafka.consumer.retryCount
 import no.nav.emottak.ebms.async.kafka.consumer.retryCounter
 import no.nav.emottak.ebms.async.log
+import no.nav.emottak.ebms.async.persistence.repository.SkipRetryRepository
 import no.nav.emottak.ebms.async.util.EventRegistrationService
 import no.nav.emottak.ebms.model.signer
 import no.nav.emottak.ebms.validation.CPAValidationService
@@ -24,6 +25,8 @@ import no.nav.emottak.message.model.EmailAddress
 import no.nav.emottak.message.model.ErrorCode
 import no.nav.emottak.message.model.PayloadMessage
 import no.nav.emottak.util.marker
+import no.nav.emottak.utils.common.parseOrGenerateUuid
+import no.nav.emottak.utils.kafka.model.EventType
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.EndpointTypeType
 import java.time.Instant
@@ -41,6 +44,7 @@ class RetryService(
     val cpaValidationService: CPAValidationService,
     val eventRegistrationService: EventRegistrationService,
     val failedMessageKafkaHandler: FailedMessageKafkaHandler,
+    val skipRetryRepository: SkipRetryRepository,
     val signalSender: suspend (EbmsDocument, List<EmailAddress>) -> Unit
 ) {
 
@@ -182,8 +186,9 @@ class RetryService(
         limit: Int,
         processor: suspend (ReceiverRecord<String, ByteArray>) -> Unit
     ) {
+        val skipRequestIds = skipRetryRepository.getAll()
         failedMessageKafkaHandler.consumeRetryRecords(Direction.IN, limit) { record ->
-            processRetryRecord(record, Direction.IN, processor)
+            processRetryRecord(record, Direction.IN, skipRequestIds, processor)
         }
     }
 
@@ -201,7 +206,7 @@ class RetryService(
     ) {
         if (!config().kafkaErrorQueueOut.active) return
         failedMessageKafkaHandler.consumeRetryRecords(Direction.OUT, limit) { record ->
-            processRetryRecord(record, Direction.OUT, processor)
+            processRetryRecord(record, Direction.OUT, skipRequestIds = emptyList(), processor)
         }
     }
 
@@ -252,11 +257,17 @@ class RetryService(
     private suspend fun processRetryRecord(
         record: ConsumerRecord<String, ByteArray>,
         direction: Direction,
+        skipRequestIds: List<String>,
         processor: suspend (ReceiverRecord<String, ByteArray>) -> Unit
     ) {
         val retryableAfter = failedMessageKafkaHandler.parseNextRetryHeader(record)
 
-        if (LocalDateTime.now().isAfter(retryableAfter)) {
+        if (record.key().toString() in skipRequestIds) {
+            val deleted = skipRetryRepository.delete(record.key().toString())
+            log.info("Skipping retry record ${direction.name} with key ${record.key()} (deleted from db: $deleted)")
+            val requestId = record.key().parseOrGenerateUuid()
+            eventRegistrationService.registerEvent(requestId = requestId, eventType = EventType.RETRY_SKIPPED)
+        } else if (LocalDateTime.now().isAfter(retryableAfter)) {
             record.asReceiverRecord().retryCounter()
             val currentRetryCount = record.asReceiverRecord().retryCount()
             log.info("Processing retry record ${direction.name} with key ${record.key()}, retryable after $retryableAfter, retry attempt $currentRetryCount")

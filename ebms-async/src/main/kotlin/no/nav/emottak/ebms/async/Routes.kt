@@ -3,12 +3,14 @@ package no.nav.emottak.ebms.async
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.html.respondHtml
+import io.ktor.server.request.receive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.Routing
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,8 +23,10 @@ import no.nav.emottak.ebms.async.kafka.consumer.getRecord
 import no.nav.emottak.ebms.async.kafka.consumer.repeatRecord
 import no.nav.emottak.ebms.async.leadership.BackgroundJobUnavailable
 import no.nav.emottak.ebms.async.leadership.Leadership
+import no.nav.emottak.ebms.async.model.SkipRetryResponseDto
 import no.nav.emottak.ebms.async.persistence.repository.MessagePendingAckRepository
 import no.nav.emottak.ebms.async.persistence.repository.PayloadRepository
+import no.nav.emottak.ebms.async.persistence.repository.SkipRetryRepository
 import no.nav.emottak.ebms.async.processing.MessageFilterService
 import no.nav.emottak.ebms.async.processing.PayloadMessageService
 import no.nav.emottak.ebms.async.processing.RetryService
@@ -56,6 +60,8 @@ fun Route.getPayloads(
     payloadRepository: PayloadRepository,
     eventRegistrationService: EventRegistrationService
 ): Route = get("/api/payloads/{$REFERENCE_ID}") {
+    if (!call.isInApplicationRole(PAYLOAD_READ_ROLE)) return@get
+
     var referenceIdParameter: String? = null
     val referenceId: Uuid?
     // Validation
@@ -372,6 +378,35 @@ fun Route.resumeRetries(
         pauseRetryErrorsTimerFlag.paused = false
         log.info("Resuming retry task.")
         call.respond(StatusResponse("Error retries are RESUMED"))
+    }
+
+fun Route.skipIncomingRetryMessages(
+    skipRetryRepository: SkipRetryRepository
+): Route =
+    post("/api/retry/incoming/skip") {
+        if (!call.isInApplicationRole(RETRY_SKIP_ROLE)) return@post
+
+        if (!config().kafkaErrorQueue.active) {
+            call.respondText(status = HttpStatusCode.ServiceUnavailable, text = "Incoming retry queue not active.")
+            return@post
+        }
+        val requestIds: List<String> = call.receive<List<String>>()
+        if (requestIds.isEmpty()) {
+            call.respondText(status = HttpStatusCode.BadRequest, text = "No requestIds in post data")
+            return@post
+        }
+        log.info("Requesting skipping of following requestIds: $requestIds")
+        val invalidIds = mutableListOf<String>()
+        val alreadySkippingIds = mutableListOf<String>()
+        for (requestId in requestIds) {
+            try {
+                if (!skipRetryRepository.insert(requestId)) alreadySkippingIds.add(requestId)
+            } catch (_: IllegalArgumentException) {
+                invalidIds.add(requestId)
+            }
+        }
+        log.info("Skipping of requestIds saved to DB (invalidIds: ${invalidIds.size}, alreadySkippingIds: ${alreadySkippingIds.size})")
+        call.respond(HttpStatusCode.OK, SkipRetryResponseDto(invalidIds, alreadySkippingIds))
     }
 
 fun Exception.getErrorMessage(): String {

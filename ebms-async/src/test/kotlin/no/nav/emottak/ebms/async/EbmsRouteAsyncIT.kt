@@ -118,6 +118,13 @@ class EbmsRouteAsyncIT {
         assertEquals(HttpStatusCode.Unauthorized, httpResponse.status)
     }
 
+    @Test
+    fun `Payload endpoint returns 403 Forbidden without required role`() = validationTestApp {
+        val validReferenceId = "df68056e-5cba-4351-9085-c37b925b8ddd"
+        val httpResponse: HttpResponse = getRequestWithAuth("/api/payloads/$validReferenceId", getToken(role = "invalid-role").serialize())
+        assertEquals(HttpStatusCode.Forbidden, httpResponse.status)
+    }
+
     private fun ApplicationTestBuilder.getHttpClient() = createClient {
         install(ClientContentNegotiation) {
             jsonLenient()
@@ -131,10 +138,14 @@ class EbmsRouteAsyncIT {
             }
         }
 
-    private fun getToken(audience: String = AuthConfig.getScope()): SignedJWT = mockOAuth2Server.issueToken(
+    private fun getToken(
+        audience: String = AuthConfig.getScope(),
+        role: String = PAYLOAD_READ_ROLE
+    ): SignedJWT = mockOAuth2Server.issueToken(
         issuerId = AZURE_AD_AUTH,
         audience = audience,
-        subject = "testUser"
+        subject = "testApplication",
+        claims = mapOf("idtyp" to "app", "roles" to listOf("access_as_application", role))
     )
 
     companion object {

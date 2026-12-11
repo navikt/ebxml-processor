@@ -18,6 +18,7 @@ import no.nav.emottak.ebms.async.kafka.producer.EbmsMessageProducer
 import no.nav.emottak.ebms.async.model.MessageReceived
 import no.nav.emottak.ebms.async.persistence.repository.MessagePendingAckRepository
 import no.nav.emottak.ebms.async.persistence.repository.MessageReceivedRepository
+import no.nav.emottak.ebms.async.persistence.repository.SkipRetryRepository
 import no.nav.emottak.ebms.async.util.EventRegistrationService
 import no.nav.emottak.ebms.model.signer
 import no.nav.emottak.ebms.processing.ProcessingService
@@ -67,6 +68,7 @@ class PayloadMessageServiceTest {
     private lateinit var retryService: RetryService
     private lateinit var messagePendingAckRepository: MessagePendingAckRepository
     private lateinit var service: PayloadMessageService
+    private lateinit var skipRetryRepository: SkipRetryRepository
 
     @BeforeEach
     fun setUp() {
@@ -80,6 +82,7 @@ class PayloadMessageServiceTest {
         messageReceivedRepository = mockk<MessageReceivedRepository>()
         retryService = mockk<RetryService>()
         messagePendingAckRepository = mockk<MessagePendingAckRepository>()
+        skipRetryRepository = mockk<SkipRetryRepository>()
         every { messagePendingAckRepository.existsForMessageId(any()) } returns false
         coEvery {
             retryService.incomingRetryEval(any(), any(), any(), any())
@@ -186,6 +189,7 @@ class PayloadMessageServiceTest {
             cpaValidationService = cpaValidationService,
             eventRegistrationService = eventRegistrationService,
             failedMessageKafkaHandler = mockk<FailedMessageKafkaHandler>(),
+            skipRetryRepository = skipRetryRepository,
             signalSender = { ebmsDocument, signalResponderEmails ->
                 sendSignalResponseToTopic(ebmsSignalProducer, eventRegistrationService, ebmsDocument, signalResponderEmails)
             }
@@ -242,6 +246,7 @@ class PayloadMessageServiceTest {
             cpaValidationService = cpaValidationService,
             eventRegistrationService = eventRegistrationService,
             failedMessageKafkaHandler = mockk<FailedMessageKafkaHandler>(),
+            skipRetryRepository = skipRetryRepository,
             signalSender = { ebmsDocument, signalResponderEmails ->
                 sendSignalResponseToTopic(ebmsSignalProducer, eventRegistrationService, ebmsDocument, signalResponderEmails)
             }
@@ -266,6 +271,7 @@ class PayloadMessageServiceTest {
             cpaValidationService = cpaValidationService,
             eventRegistrationService = eventRegistrationService,
             failedMessageKafkaHandler = mockk<FailedMessageKafkaHandler>(),
+            skipRetryRepository = skipRetryRepository,
             signalSender = { ebmsDocument, signalResponderEmails ->
                 sendSignalResponseToTopic(ebmsSignalProducer, eventRegistrationService, ebmsDocument, signalResponderEmails)
             }

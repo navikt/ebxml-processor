@@ -2,7 +2,10 @@ package no.nav.emottak.ebms.async.kafka
 
 import io.github.nomisRev.kafka.receiver.ReceiverRecord
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.spyk
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -13,16 +16,20 @@ import no.nav.emottak.ebms.async.kafka.consumer.FailedMessageKafkaHandler
 import no.nav.emottak.ebms.async.kafka.consumer.RETRY_COUNT_HEADER
 import no.nav.emottak.ebms.async.kafka.consumer.asReceiverRecord
 import no.nav.emottak.ebms.async.kafka.consumer.getRecord
+import no.nav.emottak.ebms.async.persistence.repository.SkipRetryRepository
 import no.nav.emottak.ebms.async.processing.MessageFilterService
 import no.nav.emottak.ebms.async.processing.RetryService
+import no.nav.emottak.ebms.async.util.EventRegistrationServiceFake
 import no.nav.emottak.ebms.validation.CPAValidationService
 import no.nav.emottak.message.model.Direction
 import no.nav.emottak.utils.config.Kafka
+import no.nav.emottak.utils.kafka.model.EventType
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 
 class ErrorHandlerTest {
 
@@ -53,13 +60,26 @@ class ErrorHandlerTest {
                 errorHandler.runRetryConsumer(Direction.IN) { true }
             }
             try {
-                val retryService = RetryService(mockk<CPAValidationService>(), mockk<no.nav.emottak.ebms.async.util.EventRegistrationService>(), errorHandler, mockk())
+                val eventRegistrationService = spyk(EventRegistrationServiceFake())
+                val skipRetryRepository: SkipRetryRepository = mockk()
+                val retryService = RetryService(
+                    cpaValidationService = mockk<CPAValidationService>(),
+                    eventRegistrationService = eventRegistrationService,
+                    failedMessageKafkaHandler = errorHandler,
+                    skipRetryRepository = skipRetryRepository,
+                    signalSender = mockk()
+                )
                 val processedMessages = ArrayList<ReceiverRecord<String, ByteArray>>()
                 val messageFilterService = DummyMessageFilterService(errorHandler, processedMessages)
+
+                val skipUuid = Uuid.random()
+                coEvery { skipRetryRepository.getAll() } returns listOf(skipUuid.toString())
+                coEvery { skipRetryRepository.delete(any()) } returns true
 
                 errorHandler.sendToRetry(newRecord("test-message"), direction = Direction.IN, nextRetryTime = Instant.now().toString())
                 val record1 = getRecordFromErrorQueueAtOffset(testcontainerKafkaConfig, 0)
                 assertTrue(record1?.key() == "test-message", "Melding sendt til feilhåndtering ligger på feilkø med offset 0")
+                coVerify(exactly = 0) { skipRetryRepository.delete(skipUuid.toString()) }
 
                 retryService.consumeRetryQueueIncoming(1, messageFilterService::filterMessage)
                 assertTrue(processedMessages.size == 1, "Etter prosessering av feilkø er meldingen prosessert av MessageFilterService")
@@ -67,6 +87,7 @@ class ErrorHandlerTest {
                 errorHandler.sendToRetry(newRecord("failingAtFirstRetry"), direction = Direction.IN, nextRetryTime = Instant.now().toString())
                 val record2 = getRecordFromErrorQueueAtOffset(testcontainerKafkaConfig, 1)
                 assertTrue(record2?.key() == "failingAtFirstRetry", "Melding som vil feile ligger på feilkø med offset 1")
+                coVerify(exactly = 0) { skipRetryRepository.delete(skipUuid.toString()) }
 
                 retryService.consumeRetryQueueIncoming(1, messageFilterService::filterMessage)
                 assertTrue(processedMessages.size == 1, "Etter prosessering av feilkø 1 gang er meldingen IKKE prosessert av MessageFilterService")
@@ -75,6 +96,21 @@ class ErrorHandlerTest {
 
                 retryService.consumeRetryQueueIncoming(1, messageFilterService::filterMessage)
                 assertTrue(processedMessages.size == 2, "Etter prosessering av feilkø 2 ganger er meldingen prosessert av MessageFilterService")
+
+                errorHandler.sendToRetry(newRecord(skipUuid.toString()), direction = Direction.IN, nextRetryTime = Instant.now().toString())
+                retryService.consumeRetryQueueIncoming(1, messageFilterService::filterMessage)
+                assertTrue(processedMessages.size == 2, "Etter behandling av skipUuid skal antallet prosesserte meldinger ikke ha økt")
+                coVerify(exactly = 1) { skipRetryRepository.delete(skipUuid.toString()) }
+                coVerify(exactly = 1) {
+                    eventRegistrationService.registerEvent(
+                        eventType = EventType.RETRY_SKIPPED,
+                        requestId = skipUuid,
+                        contentId = any(),
+                        messageId = any(),
+                        eventData = any(),
+                        conversationId = any()
+                    )
+                }
             } finally {
                 owner.cancelAndJoin()
                 errorHandler.close()
