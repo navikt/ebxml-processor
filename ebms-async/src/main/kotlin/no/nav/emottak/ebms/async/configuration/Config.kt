@@ -15,6 +15,7 @@ import org.apache.kafka.common.config.SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG
 import org.apache.kafka.common.config.SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG
 import java.time.LocalTime
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 data class Config(
     val kafka: Kafka,
@@ -31,8 +32,19 @@ data class Config(
     val errorRetryPolicyIncoming: ErrorRetryPolicy,
     val errorRetryPolicyOutgoing: ErrorRetryPolicy,
     val messageResendPolicy: MessageResendPolicy,
-    val cleanupPayloadsJob: CleanupPayloadsJob
+    val cleanupPayloadsJob: CleanupPayloadsJob,
+    val normalReceiverProcessing: NormalReceiverProcessing = NormalReceiverProcessing()
 )
+
+data class NormalReceiverProcessing(
+    val concurrency: Int = 4,
+    val processingTimeout: Duration = 180.seconds
+) {
+    init {
+        require(concurrency > 0) { "Normal receiver concurrency must be positive" }
+        require(processingTimeout.isPositive() && processingTimeout.isFinite()) { "Normal receiver timeout must be positive and finite" }
+    }
+}
 
 data class MessageResendPolicy(
     val startupDelay: Duration,

@@ -1,6 +1,9 @@
 package no.nav.emottak.ebms.async.processing
 
 import io.github.nomisRev.kafka.receiver.ReceiverRecord
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import no.nav.emottak.ebms.SmtpTransportClient
 import no.nav.emottak.ebms.async.incrementFirstFailure
@@ -44,6 +47,8 @@ open class MessageFilterService(
                 document = record.value().createDocument()
             )
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            currentCoroutineContext().ensureActive()
             log.error("Failed to create ebmsDocument", e)
             if (record.retryCount() == 0) {
                 failedMessageKafkaHandler.meterRegistry.incrementFirstFailure("incoming", "unknown_service_unparseable_EBXML", "unknown_action_unparseable_EBXML")
@@ -55,6 +60,7 @@ open class MessageFilterService(
             }
             return
         }
+        currentCoroutineContext().ensureActive()
         eventRegistrationService.registerEvent(
             eventType = EventType.MESSAGE_READ_FROM_QUEUE,
             requestId = ebmsMessage.requestId.parseOrGenerateUuid(),

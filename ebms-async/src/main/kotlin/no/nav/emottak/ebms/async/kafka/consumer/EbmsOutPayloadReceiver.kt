@@ -5,8 +5,8 @@ import io.github.nomisRev.kafka.receiver.CommitStrategy
 import io.github.nomisRev.kafka.receiver.KafkaReceiver
 import io.github.nomisRev.kafka.receiver.ReceiverSettings
 import io.ktor.http.ContentType
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.map
+import no.nav.emottak.ebms.async.configuration.NormalReceiverProcessing
+import no.nav.emottak.ebms.async.configuration.config
 import no.nav.emottak.ebms.async.configuration.toProperties
 import no.nav.emottak.ebms.async.log
 import no.nav.emottak.ebms.async.processing.PayloadMessageService
@@ -22,7 +22,8 @@ import kotlin.time.Duration.Companion.seconds
 suspend fun startEbmsOutPayloadReceiver(
     topic: String,
     kafka: Kafka,
-    payloadMessageService: PayloadMessageService
+    payloadMessageService: PayloadMessageService,
+    processing: NormalReceiverProcessing = config().normalReceiverProcessing
 ) {
     log.info("Starting EbmsOutPayload receiver on topic $topic")
     val receiverSettings: ReceiverSettings<String, ByteArray> =
@@ -40,7 +41,7 @@ suspend fun startEbmsOutPayloadReceiver(
     KafkaReceiver(receiverSettings)
         .receive(topic)
         .recoverConsumerRebalances()
-        .map { record ->
+        .processConcurrently(processing, { record ->
             val sendInResponse = LENIENT_JSON_PARSER.decodeFromString<SendInResponse>(record.value().decodeToString())
             val payloadMessage = PayloadMessage(
                 requestId = sendInResponse.requestId,
@@ -54,6 +55,11 @@ suspend fun startEbmsOutPayloadReceiver(
                 ackRequested = true
             )
             payloadMessageService.processOutboundResponse(record, payloadMessage)
-            record.offset.acknowledge()
-        }.collect()
+        }) { record, failure ->
+            if (!config().kafkaErrorQueueOut.active) throw failure
+            payloadMessageService.retryService.failedMessageKafkaHandler.sendToRetryQueueOutgoing(
+                record,
+                "Normal receiver fallback: ${failure.javaClass.simpleName}"
+            )
+        }
 }

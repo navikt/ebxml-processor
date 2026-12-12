@@ -11,7 +11,12 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.runs
 import io.mockk.slot
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import no.nav.emottak.ebms.async.kafka.consumer.FailedMessageKafkaHandler
 import no.nav.emottak.ebms.async.kafka.consumer.RETRY_COUNT_HEADER
 import no.nav.emottak.ebms.async.kafka.producer.EbmsMessageProducer
@@ -51,9 +56,13 @@ import org.junit.jupiter.api.Test
 import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.PerMessageCharacteristicsType
 import org.w3c.dom.Document
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 class PayloadMessageServiceTest {
@@ -891,6 +900,82 @@ class PayloadMessageServiceTest {
         service.processOutboundResponse(record, payloadMessage)
 
         coVerify(exactly = 1) { payloadMessageForwardingService.returnMessageResponse(payloadMessage) }
+    }
+
+    @Test
+    fun `concurrent incoming duplicates cannot both pass the business duplicate check`() = runBlocking {
+        withTimeout(5.seconds) {
+            initService()
+            val (payload, _, _) = setupMocks(PerMessageCharacteristicsType.ALWAYS, false)
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val acknowledged = AtomicBoolean()
+            every { messageReceivedRepository.isAcknowledged(payload) } answers { acknowledged.get() }
+            every { messageReceivedRepository.messageAcknowledged(payload) } answers {
+                acknowledged.set(true)
+                payload.requestId
+            }
+            coEvery { cpaValidationService.validateIncomingMessage(payload, true) } coAnswers {
+                entered.complete(Unit)
+                release.await()
+                validValidationResult()
+            }
+            val first = async { service.process(setupReceiverRecordWithoutRetryCountMock(), payload) }
+            entered.await()
+            val second = async(start = CoroutineStart.UNDISPATCHED) {
+                service.process(setupReceiverRecordWithoutRetryCountMock(), payload)
+            }
+            coVerify(exactly = 1) { cpaValidationService.getMessageCharacteristicsType(payload) }
+            release.complete(Unit)
+            first.await()
+            second.await()
+            coVerify(exactly = 1) { cpaValidationService.validateIncomingMessage(payload, true) }
+            coVerify(exactly = 2) { messageReceivedRepository.messageAcknowledged(payload) }
+        }
+    }
+
+    @Test
+    fun `outgoing duplicates serialize while unrelated business messages can proceed`() = runBlocking {
+        withTimeout(5.seconds) {
+            initService()
+            val payload = createPayloadMessage()
+            val other = payload.copy(messageId = "other-message")
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val stored = AtomicBoolean()
+            every { messagePendingAckRepository.existsForMessageId(payload.messageId) } answers { stored.get() }
+            coEvery { payloadMessageForwardingService.returnMessageResponse(payload) } coAnswers {
+                entered.complete(Unit)
+                release.await()
+                stored.set(true)
+            }
+            coEvery { payloadMessageForwardingService.returnMessageResponse(other) } just Runs
+            val first = async { service.processOutboundResponse(setupReceiverRecordWithRetryServiceMock(), payload) }
+            entered.await()
+            val duplicate = async(start = CoroutineStart.UNDISPATCHED) {
+                service.processOutboundResponse(setupReceiverRecordWithRetryServiceMock(), payload)
+            }
+            service.processOutboundResponse(setupReceiverRecordWithRetryServiceMock(), other)
+            coVerify(exactly = 1) { payloadMessageForwardingService.returnMessageResponse(other) }
+            release.complete(Unit)
+            first.await()
+            duplicate.await()
+            coVerify(exactly = 1) { payloadMessageForwardingService.returnMessageResponse(payload) }
+        }
+    }
+
+    @Test
+    fun `processing timeout propagates without business retries and releases duplicate lock`() = runBlocking {
+        initService()
+        val (payload, _, _) = setupMocks(PerMessageCharacteristicsType.ALWAYS, false)
+        coEvery { cpaValidationService.getMessageCharacteristicsType(payload) } coAnswers { awaitCancellation() }
+        assertFailsWith<kotlinx.coroutines.TimeoutCancellationException> {
+            withTimeout(100.milliseconds) { service.process(setupReceiverRecordWithoutRetryCountMock(), payload) }
+        }
+        coVerify(exactly = 0) { retryService.incomingRetryEval(any(), any(), any(), any()) }
+        coEvery { cpaValidationService.getMessageCharacteristicsType(payload) } returns
+            createMessageCharacteristicsResponse(duplicateElimination = PerMessageCharacteristicsType.ALWAYS)
+        withTimeout(5.seconds) { service.process(setupReceiverRecordWithoutRetryCountMock(), payload) }
     }
 
     @Test

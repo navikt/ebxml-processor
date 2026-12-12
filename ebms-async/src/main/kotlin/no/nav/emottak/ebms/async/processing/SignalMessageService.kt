@@ -1,5 +1,6 @@
 package no.nav.emottak.ebms.async.processing
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import no.nav.emottak.ebms.async.log
 import no.nav.emottak.ebms.async.persistence.repository.MessagePendingAckRepository
@@ -19,8 +20,14 @@ class SignalMessageService(
     val eventRegistrationService: EventRegistrationService,
     val messagePendingAckRepository: MessagePendingAckRepository
 ) {
+    private val messageLocks = MessageProcessingLocks()
 
-    suspend fun processSignal(requestId: String, ebxmlSignalMessage: EbmsMessage) {
+    suspend fun processSignal(requestId: String, ebxmlSignalMessage: EbmsMessage) =
+        messageLocks.withLock(listOf(ebxmlSignalMessage.cpaId, ebxmlSignalMessage.conversationId, ebxmlSignalMessage.messageId)) {
+            processSignalMessage(requestId, ebxmlSignalMessage)
+        }
+
+    private suspend fun processSignalMessage(requestId: String, ebxmlSignalMessage: EbmsMessage) {
         try {
             when (ebxmlSignalMessage) {
                 is Acknowledgment -> processAcknowledgment(ebxmlSignalMessage)
@@ -30,6 +37,8 @@ class SignalMessageService(
                     throw RuntimeException("Cannot process message as signal message: $requestId")
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: EbmsException) {
             log.error("EbmsException processing signal requestId [$requestId]. Message: ${e.message}", e)
         } catch (e: Exception) {

@@ -2,17 +2,21 @@ package no.nav.emottak.ebms.async.kafka
 
 import io.github.nomisRev.kafka.receiver.ReceiverRecord
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import no.nav.emottak.ebms.async.configuration.NormalReceiverProcessing
 import no.nav.emottak.ebms.async.configuration.config
+import no.nav.emottak.ebms.async.kafka.consumer.FailedMessageKafkaHandler
 import no.nav.emottak.ebms.async.kafka.consumer.RetryConsumer
 import no.nav.emottak.ebms.async.kafka.consumer.startEbmsOutPayloadReceiver
 import no.nav.emottak.ebms.async.kafka.consumer.startPayloadReceiver
@@ -20,6 +24,7 @@ import no.nav.emottak.ebms.async.kafka.consumer.startSignalReceiver
 import no.nav.emottak.ebms.async.leadership.BackgroundJobUnavailable
 import no.nav.emottak.ebms.async.processing.MessageFilterService
 import no.nav.emottak.ebms.async.processing.PayloadMessageService
+import no.nav.emottak.ebms.async.processing.RetryService
 import no.nav.emottak.utils.common.model.Addressing
 import no.nav.emottak.utils.common.model.Party
 import no.nav.emottak.utils.common.model.PartyId
@@ -52,6 +57,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class RetryConsumerTest {
@@ -288,6 +294,83 @@ class RetryConsumerTest {
                     release.complete(Unit)
                     jobs.forEach { it.cancelAndJoin() }
                 }
+            }
+        }
+    }
+
+    @Test
+    fun `all normal receivers forward timed-out work to the matching retry direction before committing`() = runBlocking {
+        val saved = listOf("EBMS_RETRY_QUEUE", "EBMS_RETRY_OUT_QUEUE").associateWith(System::getProperty)
+        System.setProperty("EBMS_RETRY_QUEUE", "true")
+        System.setProperty("EBMS_RETRY_OUT_QUEUE", "true")
+        try {
+            for (kind in 0..2) {
+                withTimeout(60.seconds) {
+                    val topic = "timeout-${UUID.randomUUID()}"
+                    KafkaTestContainer.createTopic(topic)
+                    val kafka = config().kafka.copy(bootstrapServers = KafkaTestContainer.bootstrapServers, groupId = UUID.randomUUID().toString())
+                    val group = kafka.groupId + if (kind == 2) "-ebms-out-payload" else ""
+                    val warmed = CompletableDeferred<Unit>()
+                    val retried = CompletableDeferred<String>()
+                    val handler = mockk<FailedMessageKafkaHandler>()
+                    coEvery { handler.sendToRetryQueueIncoming(any(), any(), any()) } coAnswers { retried.complete("incoming") }
+                    coEvery { handler.sendToRetryQueueOutgoing(any(), any(), any()) } coAnswers { retried.complete("outgoing") }
+                    suspend fun process(record: ReceiverRecord<String, ByteArray>) {
+                        if (record.key() == "timeout") awaitCancellation()
+                        warmed.complete(Unit)
+                    }
+                    val settings = NormalReceiverProcessing(4, 1.seconds)
+                    val job = launch(Dispatchers.IO) {
+                        if (kind == 2) {
+                            val service = mockk<PayloadMessageService>()
+                            val retryService = mockk<RetryService>()
+                            every { service.retryService } returns retryService
+                            every { retryService.failedMessageKafkaHandler } returns handler
+                            coEvery { service.processOutboundResponse(any(), any()) } coAnswers { process(firstArg()) }
+                            startEbmsOutPayloadReceiver(topic, kafka, service, settings)
+                        } else {
+                            val service = mockk<MessageFilterService>()
+                            every { service.failedMessageKafkaHandler } returns handler
+                            coEvery { service.filterMessage(any()) } coAnswers { process(firstArg()) }
+                            if (kind == 0) startPayloadReceiver(topic, kafka, service, settings) else startSignalReceiver(topic, kafka, service, settings)
+                        }
+                    }
+                    try {
+                        val party = Party(listOf(PartyId("HER", "123")), "test")
+                        val value = LENIENT_JSON_PARSER.encodeToString(
+                            SendInResponse(
+                                UUID.randomUUID().toString(),
+                                UUID.randomUUID().toString(),
+                                UUID.randomUUID().toString(),
+                                "test",
+                                Addressing(party, party, "service", "action"),
+                                byteArrayOf(1),
+                                UUID.randomUUID().toString()
+                            )
+                        ).toByteArray()
+                        producer().use { producer ->
+                            while (!warmed.isCompleted) {
+                                producer.send(ProducerRecord(topic, 0, "warm", value)).get()
+                                delay(200)
+                            }
+                            val offset = producer.send(ProducerRecord(topic, 0, "timeout", value)).get().offset()
+                            assertEquals(if (kind == 2) "outgoing" else "incoming", retried.await())
+                            AdminClient.create(mapOf("bootstrap.servers" to KafkaTestContainer.bootstrapServers)).use { admin ->
+                                while (true) {
+                                    val committed = admin.listConsumerGroupOffsets(group).partitionsToOffsetAndMetadata().get(5, TimeUnit.SECONDS)
+                                    if ((committed[TopicPartition(topic, 0)]?.offset() ?: -1) > offset) break
+                                    delay(100)
+                                }
+                            }
+                        }
+                    } finally {
+                        job.cancelAndJoin()
+                    }
+                }
+            }
+        } finally {
+            saved.forEach { (key, value) ->
+                if (value == null) System.clearProperty(key) else System.setProperty(key, value)
             }
         }
     }

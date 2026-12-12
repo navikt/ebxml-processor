@@ -1,6 +1,9 @@
 package no.nav.emottak.ebms.async.processing
 
 import io.github.nomisRev.kafka.receiver.ReceiverRecord
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import no.nav.emottak.ebms.async.kafka.consumer.retryCount
 import no.nav.emottak.ebms.async.kafka.producer.EbmsMessageProducer
 import no.nav.emottak.ebms.async.log
@@ -35,11 +38,20 @@ class PayloadMessageService(
     val retryService: RetryService,
     val messagePendingAckRepository: MessagePendingAckRepository
 ) {
+    private val messageLocks = MessageProcessingLocks()
 
     suspend fun process(
         record: ReceiverRecord<String, ByteArray>,
         ebmsPayloadMessage: PayloadMessage,
         forceSkipDuplicateCheck: Boolean = false
+    ) = messageLocks.withLock(listOf("incoming", ebmsPayloadMessage.cpaId, ebmsPayloadMessage.conversationId, ebmsPayloadMessage.messageId)) {
+        processIncoming(record, ebmsPayloadMessage, forceSkipDuplicateCheck)
+    }
+
+    private suspend fun processIncoming(
+        record: ReceiverRecord<String, ByteArray>,
+        ebmsPayloadMessage: PayloadMessage,
+        forceSkipDuplicateCheck: Boolean
     ) {
         runCatching {
             if (forceSkipDuplicateCheck) {
@@ -67,6 +79,8 @@ class PayloadMessageService(
             messageReceivedRepository.messageAcknowledged(ebmsPayloadMessage)
             returnAcknowledgment(ebmsPayloadMessage)
         }.onFailure { exception ->
+            if (exception is CancellationException) throw exception
+            currentCoroutineContext().ensureActive()
             when (exception) {
                 is UnsupportedServiceException -> handleUnsupportedServiceException(ebmsPayloadMessage, exception)
                 is EbmsException -> handleEbmsException(ebmsPayloadMessage, exception)
@@ -88,6 +102,8 @@ class PayloadMessageService(
             }
             processPayloadMessage(ebmsPayloadMessage)
         }.onFailure { exception ->
+            if (exception is CancellationException) throw exception
+            currentCoroutineContext().ensureActive()
             when (exception) {
                 is UnsupportedServiceException -> handleUnsupportedServiceException(ebmsPayloadMessage, exception)
                 is EbmsException -> handleEbmsException(ebmsPayloadMessage, exception)
@@ -139,6 +155,13 @@ class PayloadMessageService(
     suspend fun processOutboundResponse(
         record: ReceiverRecord<String, ByteArray>,
         ebmsPayloadMessage: PayloadMessage
+    ) = messageLocks.withLock(listOf("outgoing", ebmsPayloadMessage.messageId)) {
+        processOutgoing(record, ebmsPayloadMessage)
+    }
+
+    private suspend fun processOutgoing(
+        record: ReceiverRecord<String, ByteArray>,
+        ebmsPayloadMessage: PayloadMessage
     ) {
         runCatching {
             log.info(
@@ -160,6 +183,8 @@ class PayloadMessageService(
             }
             payloadMessageForwardingService.returnMessageResponse(ebmsPayloadMessage)
         }.onFailure { exception ->
+            if (exception is CancellationException) throw exception
+            currentCoroutineContext().ensureActive()
             log.error(ebmsPayloadMessage.marker(), exception.message ?: "Outbound response processing error", exception)
             retryService.outgoingRetryEval(record = record, payloadMessage = ebmsPayloadMessage, exception = exception)
         }
@@ -291,6 +316,8 @@ class PayloadMessageService(
         val duplicateEliminationStrategy = try {
             cpaValidationService.getMessageCharacteristicsType(ebmsPayloadMessage).duplicateElimination
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            currentCoroutineContext().ensureActive()
             log.warn(ebmsPayloadMessage.marker(), "Error checking duplicate status", e)
             null
         }
