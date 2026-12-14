@@ -1,7 +1,9 @@
 package no.nav.emottak.ebms.async
 
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.html.respondHtml
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
@@ -11,11 +13,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import no.nav.emottak.ebms.StatusResponse
 import no.nav.emottak.ebms.async.configuration.config
 import no.nav.emottak.ebms.async.kafka.consumer.REASON_FORCED_RETRY
 import no.nav.emottak.ebms.async.kafka.consumer.getRecord
 import no.nav.emottak.ebms.async.kafka.consumer.repeatRecord
+import no.nav.emottak.ebms.async.leadership.BackgroundJobUnavailable
+import no.nav.emottak.ebms.async.leadership.Leadership
 import no.nav.emottak.ebms.async.persistence.repository.MessagePendingAckRepository
 import no.nav.emottak.ebms.async.persistence.repository.PayloadRepository
 import no.nav.emottak.ebms.async.processing.MessageFilterService
@@ -34,6 +39,18 @@ private const val REFERENCE_ID = "referenceId"
 private const val RETRY_LIMIT = "retryLimit"
 private const val KAFKA_OFFSET = "offset"
 private const val MESSAGE_ID = "messageId"
+
+@Serializable
+data class LeaderStatus(val pod: String, val leader: String?, val isLeader: Boolean)
+
+fun Routing.leaderStatus(leadership: Leadership): Route = get("/internal/leader") {
+    val leader = leadership.leader.value
+    call.response.header(HttpHeaders.CacheControl, "no-store")
+    call.respond(
+        if (leader == null) HttpStatusCode.ServiceUnavailable else HttpStatusCode.OK,
+        LeaderStatus(leadership.podName, leader, leader == leadership.podName)
+    )
+}
 
 fun Route.getPayloads(
     payloadRepository: PayloadRepository,
@@ -158,10 +175,13 @@ fun Routing.retryErrorsIncoming(
             call.respondText(status = HttpStatusCode.ServiceUnavailable, text = "Incoming retry not active.")
             return@get
         }
-        retryService.consumeRetryQueueIncoming(
-            limit = (call.parameters[RETRY_LIMIT])?.toInt() ?: 10,
-            processor = messageFilterService::filterMessage
-        )
+        val limit = call.retryBatchLimit() ?: return@get
+        try {
+            retryService.consumeRetryQueueIncoming(limit, messageFilterService::filterMessage)
+        } catch (e: BackgroundJobUnavailable) {
+            call.respondText(e.message.orEmpty(), status = HttpStatusCode.ServiceUnavailable)
+            return@get
+        }
         call.respondText(
             status = HttpStatusCode.OK,
             text = "Incoming retry processing started with limit ${call.parameters[RETRY_LIMIT] ?: "default"}"
@@ -177,15 +197,28 @@ fun Routing.retryErrorsOutgoing(
             call.respondText(status = HttpStatusCode.ServiceUnavailable, text = "Outgoing retry not active.")
             return@get
         }
-        retryService.consumeRetryQueueOutgoing(
-            limit = (call.parameters[RETRY_LIMIT])?.toInt() ?: 10,
-            processor = makeOutRetryProcessor(payloadMessageService)
-        )
+        val limit = call.retryBatchLimit() ?: return@get
+        try {
+            retryService.consumeRetryQueueOutgoing(limit, makeOutRetryProcessor(payloadMessageService))
+        } catch (e: BackgroundJobUnavailable) {
+            call.respondText(e.message.orEmpty(), status = HttpStatusCode.ServiceUnavailable)
+            return@get
+        }
         call.respondText(
             status = HttpStatusCode.OK,
             text = "Outgoing retry processing started with limit ${call.parameters[RETRY_LIMIT] ?: "default"}"
         )
     }
+
+private suspend fun io.ktor.server.application.ApplicationCall.retryBatchLimit(): Int? {
+    response.header(HttpHeaders.CacheControl, "no-store")
+    val limit = parameters[RETRY_LIMIT]?.toIntOrNull()
+    if (limit == null || limit <= 0) {
+        respondText("Retry limit must be a positive integer.", status = HttpStatusCode.BadRequest)
+        return null
+    }
+    return limit
+}
 
 fun Routing.rerunIncoming(
     retryService: RetryService,
@@ -312,23 +345,31 @@ fun Route.forceRetryMessageOut(
     }
 
 fun Route.pauseRetries(
-    pauseRetryErrorsTimerFlag: PauseRetryErrorsTimerFlag
+    pauseRetryErrorsTimerFlag: PauseRetryErrorsTimerFlag,
+    leadership: Leadership
 ): Route =
     get("/api/pauseretry") {
-        CoroutineScope(Dispatchers.IO).launch() {
-            pauseRetryErrorsTimerFlag.paused = true
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        if (!leadership.isLeader) {
+            call.respond(HttpStatusCode.ServiceUnavailable, StatusResponse("Not leader"))
+            return@get
         }
+        pauseRetryErrorsTimerFlag.paused = true
         log.info("Pausing retry task.")
         call.respond(StatusResponse("Error retries are PAUSED"))
     }
 
 fun Route.resumeRetries(
-    pauseRetryErrorsTimerFlag: PauseRetryErrorsTimerFlag
+    pauseRetryErrorsTimerFlag: PauseRetryErrorsTimerFlag,
+    leadership: Leadership
 ): Route =
     get("/api/resumeretry") {
-        CoroutineScope(Dispatchers.IO).launch() {
-            pauseRetryErrorsTimerFlag.paused = false
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        if (!leadership.isLeader) {
+            call.respond(HttpStatusCode.ServiceUnavailable, StatusResponse("Not leader"))
+            return@get
         }
+        pauseRetryErrorsTimerFlag.paused = false
         log.info("Resuming retry task.")
         call.respond(StatusResponse("Error retries are RESUMED"))
     }

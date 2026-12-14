@@ -3,6 +3,7 @@ package no.nav.emottak.ebms.async
 import io.github.nomisRev.kafka.receiver.ReceiverRecord
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
@@ -13,6 +14,7 @@ import io.mockk.coVerify
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.unmockkAll
+import no.nav.emottak.ebms.async.leadership.BackgroundJobUnavailable
 import no.nav.emottak.ebms.async.processing.PayloadMessageService
 import no.nav.emottak.ebms.async.processing.RetryService
 import org.junit.jupiter.api.AfterEach
@@ -34,6 +36,7 @@ class RerunOutgoingRouteTest {
         retryService = mockk()
         payloadMessageService = mockk()
         coEvery { retryService.rerunUniqueKeysOutgoing(any(), any(), any()) } just Runs
+        coEvery { retryService.consumeRetryQueueOutgoing(any(), any()) } just Runs
     }
 
     @AfterEach
@@ -51,6 +54,7 @@ class RerunOutgoingRouteTest {
             application {
                 routing {
                     rerunOutgoingInterval(retryService, payloadMessageService)
+                    retryErrorsOutgoing(retryService, payloadMessageService)
                 }
             }
             block()
@@ -95,6 +99,30 @@ class RerunOutgoingRouteTest {
         testApp {
             client.get("/api/retry/outgoing/rerun/interval/?start=20&end=200")
             coVerify { retryService.rerunUniqueKeysOutgoing(any<suspend (ReceiverRecord<String, ByteArray>) -> Unit>(), 20, 200) }
+        }
+    }
+
+    @Test
+    fun `manual batch returns 503 when this pod has no leader retry consumer`() {
+        System.setProperty("EBMS_RETRY_OUT_QUEUE", "true")
+        coEvery { retryService.consumeRetryQueueOutgoing(any(), any()) } throws
+            BackgroundJobUnavailable("No leader retry consumer available for OUT")
+        testApp {
+            val response = client.get("/api/retry/outgoing/limit/5")
+            assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+            assertTrue(response.bodyAsText().contains("No leader retry consumer"))
+            assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
+            coVerify(exactly = 1) { retryService.consumeRetryQueueOutgoing(5, any()) }
+        }
+    }
+
+    @Test
+    fun `manual batch executes locally when the leader retry consumer is available`() {
+        System.setProperty("EBMS_RETRY_OUT_QUEUE", "true")
+        testApp {
+            val response = client.get("/api/retry/outgoing/limit/5")
+            assertEquals(HttpStatusCode.OK, response.status)
+            coVerify(exactly = 1) { retryService.consumeRetryQueueOutgoing(5, any()) }
         }
     }
 }
