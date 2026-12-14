@@ -60,7 +60,8 @@ fun Route.getPayloads(
     payloadRepository: PayloadRepository,
     eventRegistrationService: EventRegistrationService
 ): Route = get("/api/payloads/{$REFERENCE_ID}") {
-    if (!call.isInApplicationRole(PAYLOAD_READ_ROLE)) return@get
+    // TODO: Fjern kommentering når roller i yaml-filene har blitt rullet ut i dev og prod:
+    // if (!call.isInApplicationRole(PAYLOAD_READ_ROLE)) return@get
 
     var referenceIdParameter: String? = null
     val referenceId: Uuid?
@@ -384,7 +385,8 @@ fun Route.skipIncomingRetryMessages(
     skipRetryRepository: SkipRetryRepository
 ): Route =
     post("/api/retry/incoming/skip") {
-        if (!call.isInApplicationRole(RETRY_SKIP_ROLE)) return@post
+        // TODO: Fjern kommentering når roller i yaml-filene har blitt rullet ut i dev og prod:
+        // if (!call.isInApplicationRole(RETRY_SKIP_ROLE)) return@post
 
         if (!config().kafkaErrorQueue.active) {
             call.respondText(status = HttpStatusCode.ServiceUnavailable, text = "Incoming retry queue not active.")
