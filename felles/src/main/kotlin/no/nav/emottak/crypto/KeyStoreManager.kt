@@ -138,6 +138,15 @@ class KeyStoreManager(private vararg val keyStoreConfig: KeyStoreConfig) {
             ?: emptyArray()
     }
 
+    fun getCertificateChain(certificate: X509Certificate): Array<X509CertificateHolder> {
+        return keyStores
+            .firstNotNullOfOrNull { (store) ->
+                store.getCertificateAlias(certificate)?.let { alias -> store.getCertificateChain(alias) }
+            }
+            ?.filterIsInstance<X509Certificate>()?.map { JcaX509CertificateHolder(it) }?.toTypedArray()
+            ?: emptyArray()
+    }
+
     private fun hasCertEntry(alias: String): Boolean {
         return keyStores.any { (store) ->
             store.isCertificateEntry(alias) && store.getCertificate(alias) is X509Certificate

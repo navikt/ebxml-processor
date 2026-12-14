@@ -7,6 +7,7 @@ import io.ktor.client.statement.readRawBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import no.nav.emottak.crypto.FileKeyStoreConfig
 import no.nav.emottak.crypto.KeyStoreManager
 import no.nav.emottak.payload.configuration.config
 import no.nav.emottak.payload.error.CertificateException
@@ -14,6 +15,7 @@ import no.nav.emottak.payload.error.OCSPValidationFnrBlankError
 import no.nav.emottak.payload.error.PayloadException
 import no.nav.emottak.payload.log
 import no.nav.emottak.utils.environment.getEnvVar
+import no.nav.emottak.validering.sertifikat.CertificateAuthority
 import org.bouncycastle.asn1.ocsp.OCSPObjectIdentifiers
 import org.bouncycastle.asn1.ocsp.OCSPResponseStatus
 import org.bouncycastle.asn1.x500.X500Name
@@ -36,6 +38,12 @@ import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder
 import java.io.IOException
 import java.security.cert.X509Certificate
 
+internal fun trustStoreConfig() = FileKeyStoreConfig(
+    keyStoreFilePath = getEnvVar("TRUSTSTORE_PATH", resolveDefaultTruststorePath()),
+    keyStorePass = getEnvVar("TRUSTSTORE_PWD", "123456789").toCharArray(),
+    keyStoreType = "PKCS12"
+)
+
 fun resolveDefaultTruststorePath(): String? {
     return when (getEnvVar("NAIS_CLUSTER_NAME", "lokaltest")) {
         "dev-fss", "prod-fss" -> null
@@ -46,14 +54,17 @@ fun resolveDefaultTruststorePath(): String? {
 class OcspStatusService(
     val httpClient: HttpClient,
     val signingKeyStoreManager: KeyStoreManager,
-    private val trustStore: KeyStoreManager = KeyStoreManager(trustStoreConfig())
+    private val trustStore: KeyStoreManager = KeyStoreManager(trustStoreConfig()),
+    private val caList: List<CertificateAuthority> = config.caList
 ) {
 
     private val bcProvider = BouncyCastleProvider()
+    private val commfidesSigningIssuer = X500Name("CN=Commfides MISC256,O=Commfides Norge AS,C=NO")
 
     private fun createOCSPRequest(
         certificateFromSignature: X509Certificate,
-        ocspResponderCertificate: X509Certificate
+        ocspResponderCertificate: X509Certificate,
+        certificateAuthority: CertificateAuthority
     ): OCSPReq {
         try {
             val extensionsGenerator = ExtensionsGenerator().apply {
@@ -67,7 +78,18 @@ class OcspStatusService(
                 addNonceExtension()
             }
 
-            val requestorSignDetails = signingKeyStoreManager.getKeyForIssuer(ocspResponderCertificate.issuerX500Principal)
+            val requestorSignDetails = when (certificateAuthority.issuer) {
+                "COMMFIDES" -> {
+                    val signingCertificate = signingKeyStoreManager.getPrivateCertificates().values.singleOrNull {
+                        X500Name(it.issuerX500Principal.name) == commfidesSigningIssuer
+                    }
+                        ?: throw OcspUnavailableException("Expected exactly one Commfides OCSP signing certificate issued by $commfidesSigningIssuer")
+                    val privateKey = signingKeyStoreManager.getPrivateKey(signingCertificate.serialNumber)
+                        ?: throw OcspUnavailableException("Private key missing for Commfides OCSP signing certificate")
+                    privateKey to signingCertificate
+                }
+                else -> signingKeyStoreManager.getKeyForIssuer(ocspResponderCertificate.issuerX500Principal)
+            }
             return OCSPReqBuilder().apply {
                 setRequestExtensions(extensionsGenerator.generate())
                 setRequestorName(GeneralName(GeneralName.directoryName, requestorSignDetails.second.subjectX500Principal.name))
@@ -82,7 +104,7 @@ class OcspStatusService(
             }.build(
                 JcaContentSignerBuilder("SHA256WITHRSAENCRYPTION").setProvider(bcProvider)
                     .build(requestorSignDetails.first),
-                signingKeyStoreManager.getCertificateChain(signingKeyStoreManager.getCertificateAlias(requestorSignDetails.second))
+                signingKeyStoreManager.getCertificateChain(requestorSignDetails.second)
             ).also {
                 log.debug("OCSP Request created")
             }
@@ -126,15 +148,14 @@ class OcspStatusService(
         return try {
             val certificateIssuer = certificate.issuerX500Principal.name
             val ocspResponderCertificate = getOcspResponderCertificate(certificateIssuer)
-            val request: OCSPReq = createOCSPRequest(certificate, ocspResponderCertificate)
-
             log.debug("Checking CAlist for: ${ocspResponderCertificate.subjectX500Principal.name}")
-            val ocspUrl = config.caList.firstOrNull {
+            val certificateAuthority = caList.firstOrNull {
                 log.debug("Checking: " + it.dn)
                 X500Name(it.dn) == X500Name(ocspResponderCertificate.subjectX500Principal.name)
-            }?.ocspUrl ?: throw OcspUnavailableException("${ocspResponderCertificate.subjectX500Principal.name} not found in CA-list config.")
+            } ?: throw OcspUnavailableException("${ocspResponderCertificate.subjectX500Principal.name} not found in CA-list config.")
 
-            postOCSPRequest(ocspUrl, request.encoded).also {
+            val request = createOCSPRequest(certificate, ocspResponderCertificate, certificateAuthority)
+            postOCSPRequest(certificateAuthority.ocspUrl, request.encoded).also {
                 validateOcspResponse(
                     it,
                     request.getExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nonce),
