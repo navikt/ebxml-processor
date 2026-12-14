@@ -18,6 +18,7 @@ import io.ktor.server.auth.Authentication
 import io.ktor.server.auth.authenticate
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import kotlinx.serialization.json.Json
 import no.nav.emottak.ebms.async.model.SkipRetryResponseDto
 import no.nav.emottak.ebms.async.persistence.Database
 import no.nav.emottak.ebms.async.persistence.repository.SkipRetryRepository
@@ -27,7 +28,6 @@ import no.nav.security.token.support.v3.tokenValidationSupport
 import org.testcontainers.containers.PostgreSQLContainer
 import kotlin.use
 import kotlin.uuid.Uuid
-import kotlinx.serialization.json.Json
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation as ClientContentNegotiation
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation as ServerContentNegotiation
 

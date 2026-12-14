@@ -69,6 +69,7 @@ class PayloadMessageServiceTest {
     private lateinit var messagePendingAckRepository: MessagePendingAckRepository
     private lateinit var service: PayloadMessageService
     private lateinit var skipRetryRepository: SkipRetryRepository
+    private val skipUuid = Uuid.random()
 
     @BeforeEach
     fun setUp() {
@@ -184,6 +185,7 @@ class PayloadMessageServiceTest {
 
     @Test
     fun `process should stop processing and return error response if service is not supported (PasientlisteForesporsel)`() = runBlocking {
+        coEvery { skipRetryRepository.getAll() } returns listOf(skipUuid.toString())
         // Må bruke ordentlig retryservice her, siden error response lages/sendes av den
         retryService = RetryService(
             cpaValidationService = cpaValidationService,
@@ -241,6 +243,7 @@ class PayloadMessageServiceTest {
 
     @Test
     fun `process should stop processing and return error response if service is not supported (S-LOM)`() = runBlocking {
+        coEvery { skipRetryRepository.getAll() } returns listOf(skipUuid.toString())
         // Må bruke ordentlig retryservice her, siden error response lages/sendes av den
         retryService = RetryService(
             cpaValidationService = cpaValidationService,
@@ -266,6 +269,7 @@ class PayloadMessageServiceTest {
 
     @Test
     fun `process should stop processing and return error response if service is not supported (S-Svarmelding)`() = runBlocking {
+        coEvery { skipRetryRepository.getAll() } returns listOf(skipUuid.toString())
         // Må bruke ordentlig retryservice her, siden error response lages/sendes av den
         retryService = RetryService(
             cpaValidationService = cpaValidationService,

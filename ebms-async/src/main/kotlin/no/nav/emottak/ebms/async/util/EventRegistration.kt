@@ -62,6 +62,7 @@ interface EventRegistrationService {
     suspend fun registerSignatureValidationFailed(ebmsPayloadMessage: PayloadMessage, throwable: Throwable)
     suspend fun registerUnknownError(ebmsPayloadMessage: PayloadMessage, throwable: Throwable)
     suspend fun registerCertificateValidationFailed(ebmsPayloadMessage: PayloadMessage, exception: CertificateValidationException)
+    suspend fun registerRetrySkipped(ebmsPayloadMessage: PayloadMessage)
 }
 
 class EventRegistrationServiceImpl(
@@ -264,6 +265,10 @@ class EventRegistrationServiceImpl(
         )
     )
 
+    override suspend fun registerRetrySkipped(ebmsPayloadMessage: PayloadMessage) {
+        registerEvent(EventType.RETRY_SKIPPED, ebmsPayloadMessage)
+    }
+
     private suspend fun registerEvent(event: Event) {
         try {
             log.debug(event.marker(), "Registering event: {}", event)
@@ -378,6 +383,10 @@ class EventRegistrationServiceFake : EventRegistrationService {
         ebmsPayloadMessage: PayloadMessage,
         exception: CertificateValidationException
     ) = log.debug("Registering certificate validation failed: {}", ebmsPayloadMessage)
+
+    override suspend fun registerRetrySkipped(ebmsPayloadMessage: PayloadMessage) {
+        log.debug("Registering RETRY_SKIPPED for ebmsDocument: {}", ebmsPayloadMessage)
+    }
 }
 
 private fun Throwable.readableName(): String {
