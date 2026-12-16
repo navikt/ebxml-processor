@@ -118,7 +118,7 @@ class SkipRetryMessagesTest : StringSpec({
         }
     }
 
-    "Should return 403 Forbidden if required role is not present".config(enabled = false) {
+    "Should return 403 Forbidden if required role is not present" {
         withTestApp { httpClient ->
             val requestId = Uuid.random().toString()
             val inserted = skipRetryRepository.insert(requestId)
