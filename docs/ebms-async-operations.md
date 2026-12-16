@@ -42,6 +42,22 @@ does not select a later `latest` boundary and skip intervening arrivals.
 
 ## Operator requests
 
+### Authenticated API access
+
+The two Entra ID-authenticated endpoints require machine-to-machine tokens
+(`idtyp=app`) and an exact role in the validated token's `roles` array:
+
+| Endpoint | Required role | Assigned consumer in dev and prod |
+| --- | --- | --- |
+| `GET /api/payloads/{referenceId}` | `payload.read` | `smtp-transport` |
+| `POST /api/retry/incoming/skip` | `retry.skip` | `emottak-monitor` |
+
+Missing or invalid tokens return 401.
+Valid tokens with a missing/wrong role, malformed role claims, or without `idtyp=app` return 403.
+The default `access_as_application` role grants neither permission.
+
+### Retry operations
+
 The existing `/api/retry/incoming/limit/{retryLimit}` and outgoing equivalents
 accept positive limits and must target the current leader. Followers have no
 retry consumer and return 503; requests are not forwarded between pods.

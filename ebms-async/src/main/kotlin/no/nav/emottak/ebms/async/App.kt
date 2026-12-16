@@ -50,6 +50,7 @@ import no.nav.emottak.ebms.async.persistence.ebmsMigrationConfig
 import no.nav.emottak.ebms.async.persistence.repository.MessagePendingAckRepository
 import no.nav.emottak.ebms.async.persistence.repository.MessageReceivedRepository
 import no.nav.emottak.ebms.async.persistence.repository.PayloadRepository
+import no.nav.emottak.ebms.async.persistence.repository.SkipRetryRepository
 import no.nav.emottak.ebms.async.processing.MessageFilterService
 import no.nav.emottak.ebms.async.processing.MessageType
 import no.nav.emottak.ebms.async.processing.PayloadMessageForwardingService
@@ -99,6 +100,7 @@ fun main() = SuspendApp {
     val payloadRepository = PayloadRepository(database)
     val messageReceivedRepository = MessageReceivedRepository(database)
     val messagePendingAckRepository = MessagePendingAckRepository(database, config.messageResendPolicy.resendInterval, config.messageResendPolicy.maxResends)
+    val skipRetryRepository = SkipRetryRepository(database)
 
     val appMicrometerRegistry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
     val failedMessageQueue = FailedMessageKafkaHandler(meterRegistry = appMicrometerRegistry)
@@ -142,6 +144,7 @@ fun main() = SuspendApp {
         cpaValidationService = cpaValidationService,
         eventRegistrationService = eventRegistrationService,
         failedMessageKafkaHandler = failedMessageQueue,
+        skipRetryRepository = skipRetryRepository,
         signalSender = { ebmsDocument, signalResponderEmails ->
             sendSignalResponseToTopic(ebmsSignalProducer, eventRegistrationService, ebmsDocument, signalResponderEmails)
         }
@@ -231,6 +234,7 @@ fun main() = SuspendApp {
                             payloadMessageService = payloadMessageService,
                             pauseRetryErrorsTimerFlag = pauseRetryErrorsTimerFlag,
                             messagePendingAckRepository = messagePendingAckRepository,
+                            skipRetryRepository = skipRetryRepository,
                             appMicrometerRegistry = appMicrometerRegistry,
                             leadership = leadership
                         )
@@ -511,6 +515,7 @@ fun Application.ebmsProviderModule(
     payloadMessageService: PayloadMessageService,
     pauseRetryErrorsTimerFlag: PauseRetryErrorsTimerFlag,
     messagePendingAckRepository: MessagePendingAckRepository,
+    skipRetryRepository: SkipRetryRepository,
     appMicrometerRegistry: PrometheusMeterRegistry,
     leadership: Leadership
 ) {
@@ -539,6 +544,7 @@ fun Application.ebmsProviderModule(
         getMessagesPendingAckHtml(messagePendingAckRepository)
         authenticate(AZURE_AD_AUTH) {
             getPayloads(payloadRepository, eventRegistrationService)
+            skipIncomingRetryMessages(skipRetryRepository)
         }
     }
 }

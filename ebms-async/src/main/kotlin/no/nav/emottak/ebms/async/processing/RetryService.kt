@@ -13,6 +13,7 @@ import no.nav.emottak.ebms.async.kafka.consumer.getRetryOutgoingRecord
 import no.nav.emottak.ebms.async.kafka.consumer.retryCount
 import no.nav.emottak.ebms.async.kafka.consumer.retryCounter
 import no.nav.emottak.ebms.async.log
+import no.nav.emottak.ebms.async.persistence.repository.SkipRetryRepository
 import no.nav.emottak.ebms.async.util.EventRegistrationService
 import no.nav.emottak.ebms.model.signer
 import no.nav.emottak.ebms.validation.CPAValidationService
@@ -37,12 +38,17 @@ const val RETRY_MANY_TIMES_LOGGING_THRESHOLD = 10
 // for an error signal when the CPA-ID cannot be resolved to a signal email address.
 private const val SENDER_ADDRESS_HEADER = "senderAddress"
 
+// Reason message when a message is skipped
+const val SKIP_RETRY_MSG = "Skipping retry"
+
 class RetryService(
     val cpaValidationService: CPAValidationService,
     val eventRegistrationService: EventRegistrationService,
     val failedMessageKafkaHandler: FailedMessageKafkaHandler,
+    val skipRetryRepository: SkipRetryRepository,
     val signalSender: suspend (EbmsDocument, List<EmailAddress>) -> Unit
 ) {
+    var skipRequestIds = skipRetryRepository.getAll()
 
     suspend fun rerunUniqueKeysOutgoing(
         processor: suspend (ReceiverRecord<String, ByteArray>) -> Unit,
@@ -89,6 +95,7 @@ class RetryService(
         val retryCount = record.retryCount()
         val senderAddress = record.headers().lastHeader(SENDER_ADDRESS_HEADER)?.value()?.let { String(it) }
         val (decision, reason) = decideRetry(
+            requestId = payloadMessage.requestId,
             ttl = payloadMessage.timeToLive,
             retriedAlready = retryCount,
             maxRetries = config().errorRetryPolicyIncoming.maxRetries,
@@ -127,6 +134,9 @@ class RetryService(
                 log.warn(payloadMessage.marker(), "MESSAGE_GIVEN_UP: Max Retry Exceeded: incoming with key ${record.key()} at offset ${record.offset()}, retried $retryCount times", exception)
             }
             RetryDecision.NO_RETRY -> {
+                if (reason == SKIP_RETRY_MSG) {
+                    skipRetry(payloadMessage)
+                }
                 returnMessageErrorSafely(
                     payloadMessage,
                     exception as? EbmsException
@@ -151,6 +161,7 @@ class RetryService(
     ) {
         val retryCount = record.retryCount()
         val (decision, reason) = decideRetry(
+            requestId = payloadMessage.requestId,
             ttl = payloadMessage.timeToLive,
             retriedAlready = retryCount,
             maxRetries = config().errorRetryPolicyOutgoing.maxRetries,
@@ -165,7 +176,12 @@ class RetryService(
             }
             RetryDecision.TTL_EXPIRED -> log.error(payloadMessage.marker(), "MESSAGE_GIVEN_UP: outgoing with key ${record.key()} at offset ${record.offset()}, retried $retryCount times, ebXML TimeToLive expired", exception)
             RetryDecision.MAX_RETRIES_EXCEEDED -> log.error(payloadMessage.marker(), "MESSAGE_GIVEN_UP: outgoing with key ${record.key()} at offset ${record.offset()}, retried $retryCount times, ebXML Max Retries exhausted", exception)
-            RetryDecision.NO_RETRY -> log.error(payloadMessage.marker(), "MESSAGE_GIVEN_UP: outgoing with key ${record.key()} at offset ${record.offset()}, no retry for this error", exception)
+            RetryDecision.NO_RETRY -> {
+                if (reason == SKIP_RETRY_MSG) {
+                    skipRetry(payloadMessage)
+                }
+                log.error(payloadMessage.marker(), "MESSAGE_GIVEN_UP: outgoing with key ${record.key()} at offset ${record.offset()}, no retry for this error", exception)
+            }
         }
         log.info("Decision [$decision]:\n" + "Failing outgoing payload sent at ${payloadMessage.sentAt ?: "unknown"}, error type: ${exception::class.simpleName ?: "Unknown error"}, reason: $retryReason, retries already performed: $retryCount. Decision reason: $reason")
     }
@@ -182,6 +198,7 @@ class RetryService(
         limit: Int,
         processor: suspend (ReceiverRecord<String, ByteArray>) -> Unit
     ) {
+        skipRequestIds = skipRetryRepository.getAll()
         failedMessageKafkaHandler.consumeRetryRecords(Direction.IN, limit) { record ->
             processRetryRecord(record, Direction.IN, processor)
         }
@@ -278,14 +295,21 @@ class RetryService(
         return LocalDateTime.now().plus(nextInterval.toJavaDuration()).toString()
     }
 
-    internal fun decideRetry(ttl: Instant?, retriedAlready: Int, maxRetries: Int, throwable: Throwable? = null): Pair<RetryDecision, String> {
+    internal fun decideRetry(requestId: String, ttl: Instant?, retriedAlready: Int, maxRetries: Int, throwable: Throwable? = null): Pair<RetryDecision, String> {
         return when {
+            requestId in skipRequestIds -> RetryDecision.NO_RETRY to SKIP_RETRY_MSG
             throwable?.isRecoverableException() == false -> RetryDecision.NO_RETRY to "Unrecoverable exception type ${throwable::class.simpleName}, not retrying"
             (ttl != null && isExpired(ttl)) -> RetryDecision.TTL_EXPIRED to "ebXML TimeToLive expired at $ttl"
             (retriedAlready >= maxRetries) -> RetryDecision.MAX_RETRIES_EXCEEDED to "Retried too many times, max number is $maxRetries, already retried $retriedAlready times"
             (ttl != null) -> RetryDecision.RETRY to "Within ebXML TimeToLive (expires at $ttl), already retried $retriedAlready times"
             else -> RetryDecision.RETRY to "No ebXML TimeToLive but more retries OK, already retried $retriedAlready times"
         }
+    }
+
+    internal suspend fun skipRetry(payloadMessage: PayloadMessage) {
+        val deleted = skipRetryRepository.delete(payloadMessage.requestId)
+        log.info("Skipping retry record with key ${payloadMessage.requestId} (deleted from db: $deleted)")
+        eventRegistrationService.registerRetrySkipped(payloadMessage)
     }
 
     internal enum class RetryDecision { RETRY, TTL_EXPIRED, MAX_RETRIES_EXCEEDED, NO_RETRY }
