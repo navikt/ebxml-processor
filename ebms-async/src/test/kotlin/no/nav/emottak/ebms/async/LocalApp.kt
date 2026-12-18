@@ -31,6 +31,7 @@ import no.nav.emottak.ebms.async.persistence.PayloadRepositoryTest.Companion.ebm
 import no.nav.emottak.ebms.async.persistence.repository.MessagePendingAckRepository
 import no.nav.emottak.ebms.async.persistence.repository.MessageReceivedRepository
 import no.nav.emottak.ebms.async.persistence.repository.PayloadRepository
+import no.nav.emottak.ebms.async.persistence.repository.SkipRetryRepository
 import no.nav.emottak.ebms.async.processing.MessageFilterService
 import no.nav.emottak.ebms.async.processing.PayloadMessageForwardingService
 import no.nav.emottak.ebms.async.processing.PayloadMessageService
@@ -81,6 +82,7 @@ fun main() = SuspendApp {
 
     val payloadRepository = PayloadRepository(database)
     val messageReceivedRepository = MessageReceivedRepository(database)
+    val skipRetryRepository = SkipRetryRepository(database)
 
     val kafkaUrl = getRunningKafkaBrokerUrl()
     println(" ************ Setting up to use local Kafka with URL: " + kafkaUrl)
@@ -149,6 +151,7 @@ fun main() = SuspendApp {
         cpaValidationService = cpaValidationService,
         eventRegistrationService = eventRegistrationService,
         failedMessageKafkaHandler = failedMessageQueue,
+        skipRetryRepository = skipRetryRepository,
         signalSender = { ebmsDocument, signalResponderEmails ->
             sendSignalResponseToTopic(ebmsSignalProducer, eventRegistrationService, ebmsDocument, signalResponderEmails)
         }
@@ -222,6 +225,7 @@ fun main() = SuspendApp {
                         pauseRetryErrorsTimerFlag = pauseRetryErrorsTimerFlag,
                         payloadMessageService = payloadMessageService,
                         messagePendingAckRepository = messagePendingAckRepository,
+                        skipRetryRepository = skipRetryRepository,
                         appMicrometerRegistry = appMicrometerRegistry,
                         leadership = leadership
                     )

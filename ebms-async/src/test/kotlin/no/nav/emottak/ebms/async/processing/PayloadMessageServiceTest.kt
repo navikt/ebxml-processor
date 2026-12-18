@@ -18,6 +18,7 @@ import no.nav.emottak.ebms.async.kafka.producer.EbmsMessageProducer
 import no.nav.emottak.ebms.async.model.MessageReceived
 import no.nav.emottak.ebms.async.persistence.repository.MessagePendingAckRepository
 import no.nav.emottak.ebms.async.persistence.repository.MessageReceivedRepository
+import no.nav.emottak.ebms.async.persistence.repository.SkipRetryRepository
 import no.nav.emottak.ebms.async.util.EventRegistrationService
 import no.nav.emottak.ebms.model.signer
 import no.nav.emottak.ebms.processing.ProcessingService
@@ -67,6 +68,8 @@ class PayloadMessageServiceTest {
     private lateinit var retryService: RetryService
     private lateinit var messagePendingAckRepository: MessagePendingAckRepository
     private lateinit var service: PayloadMessageService
+    private lateinit var skipRetryRepository: SkipRetryRepository
+    private val skipUuid = Uuid.random()
 
     @BeforeEach
     fun setUp() {
@@ -80,6 +83,7 @@ class PayloadMessageServiceTest {
         messageReceivedRepository = mockk<MessageReceivedRepository>()
         retryService = mockk<RetryService>()
         messagePendingAckRepository = mockk<MessagePendingAckRepository>()
+        skipRetryRepository = mockk<SkipRetryRepository>()
         every { messagePendingAckRepository.existsForMessageId(any()) } returns false
         coEvery {
             retryService.incomingRetryEval(any(), any(), any(), any())
@@ -181,11 +185,13 @@ class PayloadMessageServiceTest {
 
     @Test
     fun `process should stop processing and return error response if service is not supported (PasientlisteForesporsel)`() = runBlocking {
+        coEvery { skipRetryRepository.getAll() } returns listOf(skipUuid.toString())
         // Må bruke ordentlig retryservice her, siden error response lages/sendes av den
         retryService = RetryService(
             cpaValidationService = cpaValidationService,
             eventRegistrationService = eventRegistrationService,
             failedMessageKafkaHandler = mockk<FailedMessageKafkaHandler>(),
+            skipRetryRepository = skipRetryRepository,
             signalSender = { ebmsDocument, signalResponderEmails ->
                 sendSignalResponseToTopic(ebmsSignalProducer, eventRegistrationService, ebmsDocument, signalResponderEmails)
             }
@@ -237,11 +243,13 @@ class PayloadMessageServiceTest {
 
     @Test
     fun `process should stop processing and return error response if service is not supported (S-LOM)`() = runBlocking {
+        coEvery { skipRetryRepository.getAll() } returns listOf(skipUuid.toString())
         // Må bruke ordentlig retryservice her, siden error response lages/sendes av den
         retryService = RetryService(
             cpaValidationService = cpaValidationService,
             eventRegistrationService = eventRegistrationService,
             failedMessageKafkaHandler = mockk<FailedMessageKafkaHandler>(),
+            skipRetryRepository = skipRetryRepository,
             signalSender = { ebmsDocument, signalResponderEmails ->
                 sendSignalResponseToTopic(ebmsSignalProducer, eventRegistrationService, ebmsDocument, signalResponderEmails)
             }
@@ -261,11 +269,13 @@ class PayloadMessageServiceTest {
 
     @Test
     fun `process should stop processing and return error response if service is not supported (S-Svarmelding)`() = runBlocking {
+        coEvery { skipRetryRepository.getAll() } returns listOf(skipUuid.toString())
         // Må bruke ordentlig retryservice her, siden error response lages/sendes av den
         retryService = RetryService(
             cpaValidationService = cpaValidationService,
             eventRegistrationService = eventRegistrationService,
             failedMessageKafkaHandler = mockk<FailedMessageKafkaHandler>(),
+            skipRetryRepository = skipRetryRepository,
             signalSender = { ebmsDocument, signalResponderEmails ->
                 sendSignalResponseToTopic(ebmsSignalProducer, eventRegistrationService, ebmsDocument, signalResponderEmails)
             }

@@ -2,6 +2,7 @@ package no.nav.emottak.ebms.async.kafka
 
 import io.github.nomisRev.kafka.receiver.ReceiverRecord
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,7 @@ import no.nav.emottak.ebms.async.kafka.consumer.FailedMessageKafkaHandler
 import no.nav.emottak.ebms.async.kafka.consumer.RETRY_COUNT_HEADER
 import no.nav.emottak.ebms.async.kafka.consumer.asReceiverRecord
 import no.nav.emottak.ebms.async.kafka.consumer.getRecord
+import no.nav.emottak.ebms.async.persistence.repository.SkipRetryRepository
 import no.nav.emottak.ebms.async.processing.MessageFilterService
 import no.nav.emottak.ebms.async.processing.RetryService
 import no.nav.emottak.ebms.validation.CPAValidationService
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 
 class ErrorHandlerTest {
 
@@ -53,7 +56,11 @@ class ErrorHandlerTest {
                 errorHandler.runRetryConsumer(Direction.IN) { true }
             }
             try {
-                val retryService = RetryService(mockk<CPAValidationService>(), mockk<no.nav.emottak.ebms.async.util.EventRegistrationService>(), errorHandler, mockk())
+                val skipRetryRepository: SkipRetryRepository = mockk()
+                val skipUuid = Uuid.random()
+                coEvery { skipRetryRepository.getAll() } returns listOf(skipUuid.toString())
+
+                val retryService = RetryService(mockk<CPAValidationService>(), mockk<no.nav.emottak.ebms.async.util.EventRegistrationService>(), errorHandler, skipRetryRepository, mockk())
                 val processedMessages = ArrayList<ReceiverRecord<String, ByteArray>>()
                 val messageFilterService = DummyMessageFilterService(errorHandler, processedMessages)
 

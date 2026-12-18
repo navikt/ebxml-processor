@@ -12,7 +12,6 @@ import no.kith.xmlstds.msghead._2006_05_24.Ident
 import no.kith.xmlstds.msghead._2006_05_24.MsgHead
 import no.kith.xmlstds.msghead._2006_05_24.MsgInfo
 import no.kith.xmlstds.msghead._2006_05_24.Organisation
-import no.nav.emottak.payload.apprec.message.AppRecErrorCode
 import no.nav.emottak.util.toXMLGregorianCalendar
 import org.apache.commons.lang3.StringUtils
 import java.time.Instant
@@ -67,13 +66,13 @@ private fun createReceiver(msgInfo: MsgInfo): Receiver = objectFactory.createApp
 private fun createHealthCareProfessional(org: Organisation): HCP {
     val herIdent = org.ident.firstOrNull { it.typeId.v == OrgUnit.HER.name }
     val enhIdent = org.ident.firstOrNull { it.typeId.v == OrgUnit.ENH.name }
-    val ident = herIdent ?: enhIdent ?: org.ident.getPreferredIdent()
-    return createHealthCareProfessional(ident.id, org.organisationName, OrgUnit.valueOf(ident.typeId.v), org.healthcareProfessional).apply {
+    val mainIdent = enhIdent ?: herIdent ?: org.ident.getPreferredIdent()
+    return createHealthCareProfessional(mainIdent.id, org.organisationName, OrgUnit.valueOf(mainIdent.typeId.v), org.healthcareProfessional).apply {
         if (herIdent != null && enhIdent != null) {
             inst.additionalId.add(
                 objectFactory.createAdditionalId().also { additionalId ->
-                    additionalId.id = enhIdent.id
-                    additionalId.type = createCS(OrgUnit.ENH.name, OrgUnit.ENH.description)
+                    additionalId.id = herIdent.id
+                    additionalId.type = createCS(OrgUnit.HER.name, OrgUnit.HER.description)
                 }
             )
         }
