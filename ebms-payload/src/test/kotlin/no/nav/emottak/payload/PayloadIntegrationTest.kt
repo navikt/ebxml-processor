@@ -16,7 +16,7 @@ import io.mockk.every
 import io.mockk.mockk
 import no.nav.emottak.message.model.ErrorCode
 import no.nav.emottak.message.model.PayloadResponse
-import no.nav.emottak.payload.apprec.message.AppRecErrorCode
+import no.nav.emottak.payload.apprec.AppRecErrorCode
 import no.nav.emottak.payload.crypto.SignatureValidator
 import no.nav.emottak.payload.error.SignatureException
 import no.nav.emottak.payload.util.EventRegistrationService

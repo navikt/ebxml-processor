@@ -1,4 +1,4 @@
-package no.nav.emottak.payload.apprec.message
+package no.nav.emottak.payload.apprec
 
 import no.nav.emottak.payload.error.CertificateException
 import no.nav.emottak.payload.error.SignatureException
