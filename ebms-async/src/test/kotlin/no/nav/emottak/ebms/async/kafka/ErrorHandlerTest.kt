@@ -24,6 +24,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Instant
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
@@ -82,6 +83,15 @@ class ErrorHandlerTest {
 
                 retryService.consumeRetryQueueIncoming(1, messageFilterService::filterMessage)
                 assertTrue(processedMessages.size == 2, "Etter prosessering av feilkø 2 ganger er meldingen prosessert av MessageFilterService")
+
+                errorHandler.sendToRetry(newRecord("notDue"), direction = Direction.IN, nextRetryTime = Instant.now().plusSeconds(3600).toString())
+                errorHandler.sendToRetry(newRecord("due"), direction = Direction.IN, nextRetryTime = Instant.now().toString())
+
+                retryService.consumeRetryQueueIncoming(1, messageFilterService::filterMessage)
+                assertEquals(2, processedMessages.size)
+                retryService.consumeRetryQueueIncoming(1, messageFilterService::filterMessage)
+                assertEquals(3, processedMessages.size)
+                assertEquals("due", processedMessages.last().key())
             } finally {
                 owner.cancelAndJoin()
                 errorHandler.close()

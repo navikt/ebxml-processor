@@ -18,6 +18,7 @@ import no.nav.emottak.ebms.async.configuration.config
 import no.nav.emottak.ebms.async.configuration.toProperties
 import no.nav.emottak.ebms.async.incrementMessagesQueuedForRetry
 import no.nav.emottak.ebms.async.leadership.BackgroundJobUnavailable
+import no.nav.emottak.ebms.async.util.getNextRetryTime
 import no.nav.emottak.message.model.Direction
 import no.nav.emottak.utils.config.Kafka
 import org.apache.kafka.clients.consumer.ConsumerConfig
@@ -41,6 +42,7 @@ import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.String
 import kotlin.collections.map
+import kotlin.time.Duration.Companion.milliseconds
 
 const val RETRY_COUNT_HEADER = "retryCount"
 const val RETRY_AFTER = "retryableAfter"
@@ -105,7 +107,7 @@ class FailedMessageKafkaHandler(
         processor: suspend (ConsumerRecord<String, ByteArray>) -> Unit
     ) {
         try {
-            withTimeout(10 * 60_000L) {
+            withTimeout((10 * 60_000L).milliseconds) {
                 batchLocks.getValue(direction).withLock {
                     val owner = consumers[direction] ?: throw BackgroundJobUnavailable("No leader retry consumer available for $direction")
                     metrics.getValue(direction).record { owner.consume(limit, processor) }
@@ -118,6 +120,13 @@ class FailedMessageKafkaHandler(
     }
 
     override fun close() = publisher.close()
+
+    suspend fun connectionErrorToRetryQueueIncoming(
+        record: ReceiverRecord<String, ByteArray>,
+        reason: String
+    ) {
+        sendToRetryQueueIncoming(record, reason, getNextRetryTime(record, config().errorRetryPolicyIncoming))
+    }
 
     suspend fun sendToRetryQueueIncoming(
         record: ReceiverRecord<String, ByteArray>,
