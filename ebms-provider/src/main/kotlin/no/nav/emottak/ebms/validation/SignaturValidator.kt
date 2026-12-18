@@ -41,6 +41,21 @@ class SignaturValidator {
             attachments: List<EbmsAttachment>,
             clock: Clock = Clock.systemUTC()
         ) {
+            validateSignature(signatureDetails, dokument, attachments, clock)
+        }
+
+        fun validateEnvelope(
+            dokument: Document,
+            attachments: List<EbmsAttachment>,
+            clock: Clock = Clock.systemUTC()
+        ): ByteArray = validateSignature(null, dokument, attachments, clock).encoded
+
+        private fun validateSignature(
+            signatureDetails: SignatureDetails?,
+            dokument: Document,
+            attachments: List<EbmsAttachment>,
+            clock: Clock
+        ): X509Certificate {
             // TODO Sjekk isNonRepudiation?
             val xmlSignature = dokument.retrieveSignatureElement()
             xmlSignature.validateIn()
@@ -52,8 +67,8 @@ class SignaturValidator {
                     x509Certificate = sertifikatFraSignatur
                 )
             }
-            val sertfikatFraCPA = signatureDetails.retrievePublicX509Certificate()
-            if (sertifikatFraSignatur != sertfikatFraCPA) {
+            val sertfikatFraCPA = signatureDetails?.retrievePublicX509Certificate()
+            if (sertfikatFraCPA != null && sertifikatFraSignatur != sertfikatFraCPA) {
                 throw SignatureValidationException(
                     "Signert med annet sertifikat enn definert i CPA. " +
                         "Signatur: <${sertifikatFraSignatur.serialNumber.toString(16)}>, " +
@@ -72,6 +87,7 @@ class SignaturValidator {
             } catch (e: MissingResourceFailureException) {
                 throw SignatureValidationException("Signaturvalidering feilet", e)
             }
+            return sertifikatFraSignatur
         }
 
         private fun verify(
