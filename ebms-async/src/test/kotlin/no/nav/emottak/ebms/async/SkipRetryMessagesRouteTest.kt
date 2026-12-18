@@ -118,8 +118,7 @@ class SkipRetryMessagesTest : StringSpec({
         }
     }
 
-    // TODO: Fjern .config(enabled = false) når roller i yaml-filene har blitt rullet ut i dev og prod:
-    "Should return 403 Forbidden if required role is not present".config(enabled = false) {
+    "Should return 403 Forbidden if required role is not present" {
         withTestApp { httpClient ->
             val requestId = Uuid.random().toString()
             val inserted = skipRetryRepository.insert(requestId)

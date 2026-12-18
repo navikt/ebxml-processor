@@ -26,7 +26,6 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.BeforeAll
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.testcontainers.containers.PostgreSQLContainer
 import kotlin.uuid.Uuid
@@ -120,7 +119,6 @@ class EbmsRouteAsyncIT {
     }
 
     @Test
-    @Disabled // TODO: Fjern @Disabled når roller i yaml-filene har blitt rullet ut i dev og prod
     fun `Payload endpoint returns 403 Forbidden without required role`() = validationTestApp {
         val validReferenceId = "df68056e-5cba-4351-9085-c37b925b8ddd"
         val httpResponse: HttpResponse = getRequestWithAuth("/api/payloads/$validReferenceId", getToken(role = "invalid-role").serialize())
