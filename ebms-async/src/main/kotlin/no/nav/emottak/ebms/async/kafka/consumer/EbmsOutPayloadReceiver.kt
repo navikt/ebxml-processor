@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.map
 import no.nav.emottak.ebms.async.configuration.toProperties
 import no.nav.emottak.ebms.async.log
 import no.nav.emottak.ebms.async.processing.PayloadMessageService
+import no.nav.emottak.ebms.async.util.withKafkaLoggingContext
 import no.nav.emottak.message.model.Payload
 import no.nav.emottak.message.model.PayloadMessage
 import no.nav.emottak.utils.common.model.SendInResponse
@@ -41,19 +42,21 @@ suspend fun startEbmsOutPayloadReceiver(
         .receive(topic)
         .recoverConsumerRebalances()
         .map { record ->
-            val sendInResponse = LENIENT_JSON_PARSER.decodeFromString<SendInResponse>(record.value().decodeToString())
-            val payloadMessage = PayloadMessage(
-                requestId = sendInResponse.requestId,
-                messageId = sendInResponse.messageId,
-                conversationId = sendInResponse.conversationId,
-                cpaId = sendInResponse.cpaId,
-                addressing = sendInResponse.addressing,
-                payload = Payload(sendInResponse.payload, ContentType.Application.Xml.toString()),
-                refToMessageId = sendInResponse.refToMessageId,
-                duplicateElimination = true,
-                ackRequested = true
-            )
-            payloadMessageService.processOutboundResponse(record, payloadMessage)
-            record.offset.acknowledge()
+            withKafkaLoggingContext(record, isRetry = false) {
+                val sendInResponse = LENIENT_JSON_PARSER.decodeFromString<SendInResponse>(record.value().decodeToString())
+                val payloadMessage = PayloadMessage(
+                    requestId = sendInResponse.requestId,
+                    messageId = sendInResponse.messageId,
+                    conversationId = sendInResponse.conversationId,
+                    cpaId = sendInResponse.cpaId,
+                    addressing = sendInResponse.addressing,
+                    payload = Payload(sendInResponse.payload, ContentType.Application.Xml.toString()),
+                    refToMessageId = sendInResponse.refToMessageId,
+                    duplicateElimination = true,
+                    ackRequested = true
+                )
+                payloadMessageService.processOutboundResponse(record, payloadMessage)
+                record.offset.acknowledge()
+            }
         }.collect()
 }
