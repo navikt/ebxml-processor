@@ -2,7 +2,6 @@ package no.nav.emottak.ebms.async.processing
 
 import io.github.nomisRev.kafka.receiver.ReceiverRecord
 import kotlinx.coroutines.CancellationException
-import no.nav.emottak.ebms.async.configuration.ErrorRetryPolicy
 import no.nav.emottak.ebms.async.configuration.config
 import no.nav.emottak.ebms.async.incrementFirstFailure
 import no.nav.emottak.ebms.async.kafka.consumer.FailedMessageKafkaHandler
@@ -15,6 +14,7 @@ import no.nav.emottak.ebms.async.kafka.consumer.retryCounter
 import no.nav.emottak.ebms.async.log
 import no.nav.emottak.ebms.async.persistence.repository.SkipRetryRepository
 import no.nav.emottak.ebms.async.util.EventRegistrationService
+import no.nav.emottak.ebms.async.util.getNextRetryTime
 import no.nav.emottak.ebms.model.signer
 import no.nav.emottak.ebms.validation.CPAValidationService
 import no.nav.emottak.message.exception.EbmsException
@@ -29,7 +29,6 @@ import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.EndpointTypeType
 import java.time.Instant
 import java.time.LocalDateTime
-import kotlin.time.toJavaDuration
 
 // Special logging/warning after 10 retries, which normally means a message has been retried for 5 hours
 const val RETRY_MANY_TIMES_LOGGING_THRESHOLD = 10
@@ -288,11 +287,6 @@ class RetryService(
                 Direction.OUT -> failedMessageKafkaHandler.sendToRetryQueueOutgoing(record.asReceiverRecord())
             }
         }
-    }
-
-    internal fun getNextRetryTime(record: ReceiverRecord<String, ByteArray>, policy: ErrorRetryPolicy): String {
-        val nextInterval = policy.nextInterval(record.retryCount())
-        return LocalDateTime.now().plus(nextInterval.toJavaDuration()).toString()
     }
 
     internal fun decideRetry(requestId: String, ttl: Instant?, retriedAlready: Int, maxRetries: Int, throwable: Throwable? = null): Pair<RetryDecision, String> {
