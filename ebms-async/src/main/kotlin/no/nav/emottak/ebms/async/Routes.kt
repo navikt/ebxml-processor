@@ -407,6 +407,17 @@ fun Route.skipRetryMessages(
         call.respond(HttpStatusCode.OK, SkipRetryResponseDto(invalidIds, alreadySkippingIds))
     }
 
-fun Exception.getErrorMessage(): String {
+fun Route.getSkipRetryIds(
+    skipRetryRepository: SkipRetryRepository
+): Route =
+    get("/api/retry/skip") {
+        // TODO: Fjern kommentering når roller i yaml-filene har blitt rullet ut i dev og prod:
+        // if (!call.isInApplicationRole(RETRY_SKIP_ROLE)) return@post
+        log.info("Requesting all requestIds from skip_retry-table")
+        val requestIds = skipRetryRepository.getAll()
+        call.respond(HttpStatusCode.OK, requestIds)
+    }
+
+private fun Exception.getErrorMessage(): String {
     return localizedMessage ?: cause?.message ?: javaClass.simpleName
 }
