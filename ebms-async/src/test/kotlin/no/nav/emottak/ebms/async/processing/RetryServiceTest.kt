@@ -76,7 +76,6 @@ class RetryServiceTest {
     private fun initService() {
         System.setProperty("EBMS_PAYLOAD_PRODUCER", "true")
         System.setProperty("EBMS_SIGNAL_PRODUCER", "true")
-        System.setProperty("EBMS_RETRY_QUEUE", "true")
         coEvery {
             failedMessageQueue.sendToRetryQueueIncoming(any(), any(), any())
         } just runs
