@@ -381,17 +381,13 @@ fun Route.resumeRetries(
         call.respond(StatusResponse("Error retries are RESUMED"))
     }
 
-fun Route.skipIncomingRetryMessages(
+fun Route.skipRetryMessages(
     skipRetryRepository: SkipRetryRepository
 ): Route =
-    post("/api/retry/incoming/skip") {
+    post("/api/retry/skip") {
         // TODO: Fjern kommentering når roller i yaml-filene har blitt rullet ut i dev og prod:
         // if (!call.isInApplicationRole(RETRY_SKIP_ROLE)) return@post
 
-        if (!config().kafkaErrorQueue.active) {
-            call.respondText(status = HttpStatusCode.ServiceUnavailable, text = "Incoming retry queue not active.")
-            return@post
-        }
         val requestIds: List<String> = call.receive<List<String>>()
         if (requestIds.isEmpty()) {
             call.respondText(status = HttpStatusCode.BadRequest, text = "No requestIds in post data")
@@ -411,6 +407,17 @@ fun Route.skipIncomingRetryMessages(
         call.respond(HttpStatusCode.OK, SkipRetryResponseDto(invalidIds, alreadySkippingIds))
     }
 
-fun Exception.getErrorMessage(): String {
+fun Route.getSkipRetryIds(
+    skipRetryRepository: SkipRetryRepository
+): Route =
+    get("/api/retry/skip") {
+        // TODO: Fjern kommentering når roller i yaml-filene har blitt rullet ut i dev og prod:
+        // if (!call.isInApplicationRole(RETRY_SKIP_ROLE)) return@post
+        log.info("Requesting all requestIds from skip_retry-table")
+        val requestIds = skipRetryRepository.getAll()
+        call.respond(HttpStatusCode.OK, requestIds)
+    }
+
+private fun Exception.getErrorMessage(): String {
     return localizedMessage ?: cause?.message ?: javaClass.simpleName
 }
