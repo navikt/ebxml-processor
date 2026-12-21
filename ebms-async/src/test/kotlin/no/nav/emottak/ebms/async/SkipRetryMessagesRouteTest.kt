@@ -31,7 +31,7 @@ import kotlin.uuid.Uuid
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation as ClientContentNegotiation
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation as ServerContentNegotiation
 
-const val ENDPOINT = "/api/retry/incoming/skip"
+const val ENDPOINT = "/api/retry/skip"
 
 class SkipRetryMessagesTest : StringSpec({
 
@@ -57,7 +57,6 @@ class SkipRetryMessagesTest : StringSpec({
         db = Database(dbContainer.testConfiguration())
         db.migrate(db.dataSource)
         skipRetryRepository = SkipRetryRepository(db)
-        System.setProperty("EBMS_RETRY_QUEUE", "true")
     }
 
     afterSpec {
@@ -83,7 +82,7 @@ class SkipRetryMessagesTest : StringSpec({
                 }
                 routing {
                     authenticate(AZURE_AD_AUTH) {
-                        skipIncomingRetryMessages(skipRetryRepository)
+                        skipRetryMessages(skipRetryRepository)
                     }
                 }
             }
