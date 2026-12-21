@@ -35,7 +35,8 @@ class RoleAuthorizationTest {
     private val audience = "ebms-async-role-test"
     private val endpoints = listOf(
         Triple(HttpMethod.Get, "/api/payloads/$referenceId", PAYLOAD_READ_ROLE),
-        Triple(HttpMethod.Post, "/api/retry/skip", RETRY_SKIP_ROLE)
+        Triple(HttpMethod.Post, "/api/retry/skip", RETRY_SKIP_ROLE),
+        Triple(HttpMethod.Get, "/api/retry/skip", RETRY_SKIP_ROLE)
     )
 
     @Test
@@ -161,6 +162,7 @@ class RoleAuthorizationTest {
                         authenticate(AZURE_AD_AUTH) {
                             getPayloads(payloadRepository, eventRegistrationService)
                             skipRetryMessages(skipRetryRepository)
+                            getSkipRetryIds(skipRetryRepository)
                         }
                     }
                 }

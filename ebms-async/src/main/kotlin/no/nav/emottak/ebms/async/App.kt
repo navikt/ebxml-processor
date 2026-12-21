@@ -545,6 +545,7 @@ fun Application.ebmsProviderModule(
         authenticate(AZURE_AD_AUTH) {
             getPayloads(payloadRepository, eventRegistrationService)
             skipRetryMessages(skipRetryRepository)
+            getSkipRetryIds(skipRetryRepository)
         }
     }
 }
