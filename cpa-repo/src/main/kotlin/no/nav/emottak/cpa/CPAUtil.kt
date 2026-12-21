@@ -6,6 +6,7 @@ import no.nav.emottak.cpa.feil.SecurityException
 import no.nav.emottak.message.ebxml.EbXMLConstants.EBMS_SERVICE_URI
 import no.nav.emottak.message.ebxml.PartyTypeEnum
 import no.nav.emottak.message.model.EmailAddress
+import no.nav.emottak.message.model.MessagingCharacteristics
 import no.nav.emottak.message.model.SignatureDetails
 import no.nav.emottak.message.model.ValidationRequest
 import no.nav.emottak.utils.common.model.Party
@@ -15,6 +16,7 @@ import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.CollaborationProt
 import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.DeliveryChannel
 import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.DocExchange
 import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.PartyInfo
+import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.PerMessageCharacteristicsType
 import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.ProtocolType
 import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.Transport
 import org.w3._2000._09.xmldsig_.X509DataType
@@ -48,7 +50,7 @@ fun PartyInfo.getSendDeliveryChannel(
     } else {
         val roles = this.collaborationRole.filter { it.role.name == role && it.serviceBinding.service.value == service }
         val canSend = roles.flatMap { it.serviceBinding.canSend.filter { cs -> cs.thisPartyActionBinding.action == action } }
-        return canSend.firstOrNull()?.thisPartyActionBinding?.channelId?.first()?.value as DeliveryChannel? ?: throw CpaValidationException("Fant ikke SendDeliverChannel")
+        canSend.firstOrNull()?.thisPartyActionBinding?.channelId?.first()?.value as DeliveryChannel? ?: throw CpaValidationException("Fant ikke SendDeliverChannel")
     }
 }
 
@@ -191,6 +193,15 @@ fun PartyInfo.getReceiveHttpEndpoint(validateRequest: ValidationRequest): String
             ?.uri
     }
 }
+
+fun PartyInfo.getMessagingCharacteristics(role: String, service: String, action: String) =
+    with(getSendDeliveryChannel(role, service, action)) {
+        MessagingCharacteristics(
+            ackRequested = messagingCharacteristics.ackRequested ?: PerMessageCharacteristicsType.ALWAYS,
+            ackSignatureRequested = messagingCharacteristics.ackSignatureRequested ?: PerMessageCharacteristicsType.PER_MESSAGE,
+            duplicateElimination = messagingCharacteristics.duplicateElimination ?: PerMessageCharacteristicsType.PER_MESSAGE
+        )
+    }
 
 private fun getReceiverEmailAddress(deliveryChannels: List<DeliveryChannel>): List<EmailAddress> {
     return deliveryChannels.filter {

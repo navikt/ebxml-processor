@@ -121,7 +121,6 @@ fun cpaApplicationModule(
             getTimeStampsLastUsed(cpaRepository)
             getEncryptionCertificate(cpaRepository)
             getSigningCertificate(cpaRepository, sertifikatValidator, adresseregisterValidator)
-            getMessagingCharacteristics(cpaRepository)
             registerHealthEndpoints(appMicrometerRegistry, cpaRepository)
             updatePreferredSource(cpaRepository)
             getCpasWithPreferredSourceAdresseregisteret(cpaRepository)

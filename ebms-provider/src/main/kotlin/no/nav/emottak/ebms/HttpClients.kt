@@ -33,8 +33,6 @@ import no.nav.emottak.message.model.DocumentType
 import no.nav.emottak.message.model.EbmsDocument
 import no.nav.emottak.message.model.ErrorCode
 import no.nav.emottak.message.model.MessageError
-import no.nav.emottak.message.model.MessagingCharacteristicsRequest
-import no.nav.emottak.message.model.MessagingCharacteristicsResponse
 import no.nav.emottak.message.model.PayloadRequest
 import no.nav.emottak.message.model.PayloadResponse
 import no.nav.emottak.message.model.ValidationRequest
@@ -63,17 +61,6 @@ open class CpaRepoClient(clientProvider: () -> HttpClient) {
             setBody(validationRequest)
             contentType(Json)
         }.body()
-    }
-
-    open suspend fun getMessagingCharacteristics(request: MessagingCharacteristicsRequest): MessagingCharacteristicsResponse {
-        log.debug("Sending messaging characteristics request: {}", request)
-        val response = httpClient.post("$cpaRepoEndpoint/cpa/messagingCharacteristics") {
-            setBody(request)
-            contentType(Json)
-        }
-
-        log.debug("Received messaging characteristics response: {} - {}", response.status, response.bodyAsText())
-        return response.body()
     }
 }
 

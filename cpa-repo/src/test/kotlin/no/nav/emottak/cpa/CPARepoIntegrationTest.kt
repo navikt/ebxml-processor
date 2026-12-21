@@ -43,8 +43,6 @@ import no.nav.emottak.cpa.validation.AdresseregisterValidator
 import no.nav.emottak.message.model.Direction
 import no.nav.emottak.message.model.EmailAddress
 import no.nav.emottak.message.model.ErrorCode
-import no.nav.emottak.message.model.MessagingCharacteristicsRequest
-import no.nav.emottak.message.model.MessagingCharacteristicsResponse
 import no.nav.emottak.message.model.Payload
 import no.nav.emottak.message.model.ProcessConfig
 import no.nav.emottak.message.model.SignatureDetails
@@ -68,7 +66,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.CollaborationProtocolAgreement
 import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.EndpointTypeType
-import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.PerMessageCharacteristicsType
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -79,7 +76,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.uuid.Uuid
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class CPARepoIntegrationTest : PostgresOracleTest() {
@@ -550,103 +546,6 @@ class CPARepoIntegrationTest : PostgresOracleTest() {
             StringUtils.isNotBlank(response.bodyAsText()),
             "Response can't be null or blank"
         )
-    }
-
-    @Test
-    fun `messagingCharacteristics endpoint should return MessagingCharacteristicsResponse`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-        }
-
-        val messagingCharacteristicsRequest = MessagingCharacteristicsRequest(
-            requestId = Uuid.random().toString(),
-            cpaId = "nav:qass:35065",
-            partyIds = listOf(PartyId("HER", "8141253")),
-            role = "Behandler",
-            service = "BehandlerKrav",
-            action = "OppgjorsMelding"
-        )
-
-        val response = httpClient.post("/cpa/messagingCharacteristics") {
-            setBody(messagingCharacteristicsRequest)
-            contentType(Json)
-        }
-
-        val messagingCharacteristicsResponse = response.body<MessagingCharacteristicsResponse>()
-        assertNotNull(messagingCharacteristicsResponse)
-        assertEquals(
-            messagingCharacteristicsRequest.requestId,
-            messagingCharacteristicsResponse.requestId,
-            "Request ID should match"
-        )
-        assertEquals(
-            PerMessageCharacteristicsType.ALWAYS,
-            messagingCharacteristicsResponse.ackRequested,
-            "AckRequested should be the same as in nav-qass-35065.xml file"
-        )
-        assertEquals(
-            PerMessageCharacteristicsType.PER_MESSAGE,
-            messagingCharacteristicsResponse.ackSignatureRequested,
-            "AckSignatureRequested should be the same as in nav-qass-35065.xml file"
-        )
-        assertEquals(
-            PerMessageCharacteristicsType.PER_MESSAGE,
-            messagingCharacteristicsResponse.duplicateElimination,
-            "DuplicateElimination should be the same as in nav-qass-35065.xml file"
-        )
-    }
-//
-//    @Test
-//    fun `messagingCharacteristics endpoint should return NotFound if CPA is not found`() = cpaRepoTestApp {
-//        val httpClient = createClient {
-//            install(ContentNegotiation) {
-//                jsonLenient()
-//            }
-//        }
-//
-//        val messagingCharacteristicsRequest = MessagingCharacteristicsRequest(
-//            requestId = Uuid.random().toString(),
-//            cpaId = "no:such:cpa",
-//            partyIds = listOf(PartyId("HER", "8141253")),
-//            role = "Behandler",
-//            service = "BehandlerKrav",
-//            action = "OppgjorsMelding"
-//        )
-//
-//        val response = httpClient.post("/cpa/messagingCharacteristics") {
-//            setBody(messagingCharacteristicsRequest)
-//            contentType(Json)
-//        }
-//
-//        assertEquals(HttpStatusCode.NotFound, response.status)
-//    }
-
-    @Test
-    @Disabled
-    fun `messagingCharacteristics endpoint should return BadRequest if no valid sender party found for service and action`() = cpaRepoTestApp {
-        val httpClient = createClient {
-            install(ContentNegotiation) {
-                jsonLenient()
-            }
-        }
-
-        val messagingCharacteristicsRequest = MessagingCharacteristicsRequest(
-            requestId = Uuid.random().toString(),
-            cpaId = "nav:qass:35065",
-            partyIds = listOf(PartyId("HER", "8141253")),
-            role = "Behandler",
-            service = "NoSuchService",
-            action = "NoSuchAction"
-        )
-
-        val response = httpClient.post("/cpa/messagingCharacteristics") {
-            setBody(messagingCharacteristicsRequest)
-            contentType(Json)
-        }
-
-        assertEquals(HttpStatusCode.BadRequest, response.status)
     }
 
     @Test

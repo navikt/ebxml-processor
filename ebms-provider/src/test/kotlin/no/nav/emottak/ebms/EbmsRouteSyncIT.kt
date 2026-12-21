@@ -39,7 +39,6 @@ import no.nav.emottak.message.xml.xmlMarshaller
 import no.nav.emottak.util.decodeBase64
 import no.nav.emottak.util.jsonLenient
 import no.nav.emottak.utils.common.model.Addressing
-import no.nav.emottak.utils.common.model.EbmsProcessing
 import no.nav.emottak.utils.common.model.Party
 import no.nav.emottak.utils.common.model.PartyId
 import no.nav.emottak.utils.common.model.SendInResponse
@@ -533,7 +532,6 @@ private fun Envelope.getFaultString(): String? {
 private fun Route.cpaRepoValidateOtherContentId(): Route = post("cpa/validate/{contentId}") {
     call.respond(
         ValidationResult(
-            ebmsProcessing = EbmsProcessing(),
             payloadProcessing = PayloadProcessing(
                 TestData.HarBorgerEgenandel.validSignatureDetails,
                 byteArrayOf(),
