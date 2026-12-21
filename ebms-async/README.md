@@ -20,7 +20,7 @@ Håndterer asynkron ebXML-meldingstrafikk via Kafka. Konsumerer meldinger fra sm
 | `GET` | `/api/retry/outgoing/force/offset/{offset}` | Plasserer melding fra utgående payload-kø (angitt ved offset) til utgående retry-kø|
 | `GET` | `/api/pauseretry` | Sett automatisk retry på pause |
 | `GET` | `/api/resumeretry` | Gjenoppta automatisk retry |
-| `POST` | `/api/retry/incoming/skip` | Tar imot en liste av requestId'er som skal skippes - disse lagres i database|
+| `POST` | `/api/retry/skip` | Tar imot en liste av requestId'er som skal skippes - disse lagres i database|
 | `GET` | `/internal/health/liveness` | Liveness-sjekk |
 | `GET` | `/internal/health/readiness` | Readiness-sjekk |
 | `GET` | `/prometheus` | Prometheus-metrikker |
@@ -32,7 +32,7 @@ Følgende to endepunkter krever machine-to-machine token (`idtyp=app`) med angit
 | Endepunkt | Påkrevd rolle | Tildelte konsumenter |
 | --- | --- | --- |
 | `GET /api/payloads/{referenceId}` | `payload.read` | `smtp-transport` |
-| `POST /api/retry/incoming/skip` | `retry.skip` | `emottak-monitor` |
+| `POST /api/retry/skip` | `retry.skip` | `emottak-monitor` |
 
 ## Kafka
 

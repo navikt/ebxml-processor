@@ -50,7 +50,7 @@ The two Entra ID-authenticated endpoints require machine-to-machine tokens
 | Endpoint | Required role | Assigned consumer in dev and prod |
 | --- | --- | --- |
 | `GET /api/payloads/{referenceId}` | `payload.read` | `smtp-transport` |
-| `POST /api/retry/incoming/skip` | `retry.skip` | `emottak-monitor` |
+| `POST /api/retry/skip` | `retry.skip` | `emottak-monitor` |
 
 Missing or invalid tokens return 401.
 Valid tokens with a missing/wrong role, malformed role claims, or without `idtyp=app` return 403.

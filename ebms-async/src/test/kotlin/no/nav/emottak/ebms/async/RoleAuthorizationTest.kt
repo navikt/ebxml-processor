@@ -38,7 +38,7 @@ class RoleAuthorizationTest {
     private val audience = "ebms-async-role-test"
     private val endpoints = listOf(
         Triple(HttpMethod.Get, "/api/payloads/$referenceId", PAYLOAD_READ_ROLE),
-        Triple(HttpMethod.Post, "/api/retry/incoming/skip", RETRY_SKIP_ROLE)
+        Triple(HttpMethod.Post, "/api/retry/skip", RETRY_SKIP_ROLE)
     )
 
     @Test
@@ -126,7 +126,7 @@ class RoleAuthorizationTest {
                     audience = audience,
                     claims = mapOf("idtyp" to "app", "roles" to listOf("access_as_application", RETRY_SKIP_ROLE))
                 ).serialize()
-                val response = client.request("/api/retry/incoming/skip") {
+                val response = client.request("/api/retry/skip") {
                     method = HttpMethod.Post
                     bearerAuth(token)
                     contentType(ContentType.Application.Json)
@@ -163,7 +163,7 @@ class RoleAuthorizationTest {
                     routing {
                         authenticate(AZURE_AD_AUTH) {
                             getPayloads(payloadRepository, eventRegistrationService)
-                            skipIncomingRetryMessages(skipRetryRepository)
+                            skipRetryMessages(skipRetryRepository)
                         }
                     }
                 }

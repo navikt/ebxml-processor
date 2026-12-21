@@ -544,7 +544,7 @@ fun Application.ebmsProviderModule(
         getMessagesPendingAckHtml(messagePendingAckRepository)
         authenticate(AZURE_AD_AUTH) {
             getPayloads(payloadRepository, eventRegistrationService)
-            skipIncomingRetryMessages(skipRetryRepository)
+            skipRetryMessages(skipRetryRepository)
         }
     }
 }
