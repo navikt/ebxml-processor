@@ -60,8 +60,7 @@ fun Route.getPayloads(
     payloadRepository: PayloadRepository,
     eventRegistrationService: EventRegistrationService
 ): Route = get("/api/payloads/{$REFERENCE_ID}") {
-    // TODO: Fjern kommentering når roller i yaml-filene har blitt rullet ut i dev og prod:
-    // if (!call.isInApplicationRole(PAYLOAD_READ_ROLE)) return@get
+    if (!call.isInApplicationRole(PAYLOAD_READ_ROLE)) return@get
 
     var referenceIdParameter: String? = null
     val referenceId: Uuid?
@@ -385,8 +384,7 @@ fun Route.skipRetryMessages(
     skipRetryRepository: SkipRetryRepository
 ): Route =
     post("/api/retry/skip") {
-        // TODO: Fjern kommentering når roller i yaml-filene har blitt rullet ut i dev og prod:
-        // if (!call.isInApplicationRole(RETRY_SKIP_ROLE)) return@post
+        if (!call.isInApplicationRole(RETRY_SKIP_ROLE)) return@post
 
         val requestIds: List<String> = call.receive<List<String>>()
         if (requestIds.isEmpty()) {
