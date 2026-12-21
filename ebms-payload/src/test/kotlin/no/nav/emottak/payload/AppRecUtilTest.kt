@@ -6,9 +6,9 @@ import no.kith.xmlstds.msghead._2006_05_24.CV
 import no.kith.xmlstds.msghead._2006_05_24.Ident
 import no.kith.xmlstds.msghead._2006_05_24.MsgHead
 import no.kith.xmlstds.msghead._2006_05_24.Organisation
+import no.nav.emottak.payload.apprec.AppRecErrorCode
 import no.nav.emottak.payload.apprec.createNegativeApprec
 import no.nav.emottak.payload.apprec.createPositiveApprec
-import no.nav.emottak.payload.apprec.message.AppRecErrorCode
 import no.nav.emottak.payload.error.SignatureException
 import no.nav.emottak.payload.util.marshal
 import no.nav.emottak.payload.util.unmarshal
@@ -71,7 +71,7 @@ class AppRecUtilTest {
         val apprec = createNegativeApprec(msgHead, RuntimeException("Oh no!"))
         val serializedApprec = unmarshal(marshal(apprec), AppRec::class.java)
         val inst = if (party == "sender") serializedApprec.sender.hcp.inst else serializedApprec.receiver.hcp.inst
-        val expectedType = if ("HER" in identifierTypes) "HER" else "ENH"
+        val expectedType = if ("ENH" in identifierTypes) "ENH" else "HER"
         val expectedIdent = organisation.ident.single { it.typeId.v == expectedType }
 
         assertEquals(organisation.organisationName, inst.name)
@@ -87,9 +87,9 @@ class AppRecUtilTest {
         )
         if (organisation.ident.size == 2) {
             val additionalId = inst.additionalId.single()
-            assertEquals(organisation.ident.single { it.typeId.v == "ENH" }.id, additionalId.id)
-            assertEquals("ENH", additionalId.type.v)
-            assertEquals("Organisasjonsnummeret i Enhetsregisteret", additionalId.type.dn)
+            assertEquals(organisation.ident.single { it.typeId.v == "HER" }.id, additionalId.id)
+            assertEquals("HER", additionalId.type.v)
+            assertEquals("Identifikator fra Helsetjenesteenhetsregisteret (HER-id)", additionalId.type.dn)
         } else {
             assertEquals(0, inst.additionalId.size)
         }
@@ -110,22 +110,22 @@ class AppRecUtilTest {
         val apprec = unmarshal(marshal(createNegativeApprec(msgHead, SignatureException("Invalid Signature!"))), AppRec::class.java)
         val sender = apprec.sender.hcp.inst
         val receiver = apprec.receiver.hcp.inst
-        val hasHer = "HER" in types
+        val hasEnh = "ENH" in types
         val hasBoth = types.size == 2
 
         assertEquals("NAV IKT", sender.name)
-        assertEquals(if (hasHer) "79768" else "990983291", sender.id)
-        assertEquals(if (hasHer) "HER" else "ENH", sender.typeId.v)
-        assertEquals(if (hasBoth) listOf("990983291") else emptyList(), sender.additionalId.map { it.id })
-        assertEquals(if (hasBoth) listOf("ENH") else emptyList(), sender.additionalId.map { it.type.v })
+        assertEquals(if (hasEnh) "990983291" else "79768", sender.id)
+        assertEquals(if (hasEnh) "ENH" else "HER", sender.typeId.v)
+        assertEquals(if (hasBoth) listOf("79768") else emptyList(), sender.additionalId.map { it.id })
+        assertEquals(if (hasBoth) listOf("HER") else emptyList(), sender.additionalId.map { it.type.v })
         assertEquals("Elektronisk mottak", sender.dept.single().name)
         assertEquals(0, sender.hcPerson.size)
 
         assertEquals("Pridok Test 5", receiver.name)
-        assertEquals(if (hasHer) "8142326" else "999988914", receiver.id)
-        assertEquals(if (hasHer) "HER" else "ENH", receiver.typeId.v)
-        assertEquals(if (hasBoth) listOf("999988914") else emptyList(), receiver.additionalId.map { it.id })
-        assertEquals(if (hasBoth) listOf("ENH") else emptyList(), receiver.additionalId.map { it.type.v })
+        assertEquals(if (hasEnh) "999988914" else "8142326", receiver.id)
+        assertEquals(if (hasEnh) "ENH" else "HER", receiver.typeId.v)
+        assertEquals(if (hasBoth) listOf("8142326") else emptyList(), receiver.additionalId.map { it.id })
+        assertEquals(if (hasBoth) listOf("HER") else emptyList(), receiver.additionalId.map { it.type.v })
         assertEquals(0, receiver.dept.size)
         assertEquals("8144442", receiver.hcPerson.single().id)
         assertEquals("HER", receiver.hcPerson.single().typeId.v)
@@ -172,10 +172,14 @@ class AppRecUtilTest {
         assertEquals("1", apprec.status.v)
         assertEquals("OK", apprec.status.dn)
         assertEquals(0, apprec.error.size)
-        assertEquals("79768", apprec.sender.hcp.inst.id)
-        assertEquals("990983291", apprec.sender.hcp.inst.additionalId.single().id)
-        assertEquals("8142326", apprec.receiver.hcp.inst.id)
-        assertEquals("999988914", apprec.receiver.hcp.inst.additionalId.single().id)
+        assertEquals("990983291", apprec.sender.hcp.inst.id)
+        assertEquals("ENH", apprec.sender.hcp.inst.typeId.v)
+        assertEquals("79768", apprec.sender.hcp.inst.additionalId.single().id)
+        assertEquals("HER", apprec.sender.hcp.inst.additionalId.single().type.v)
+        assertEquals("999988914", apprec.receiver.hcp.inst.id)
+        assertEquals("ENH", apprec.receiver.hcp.inst.typeId.v)
+        assertEquals("8142326", apprec.receiver.hcp.inst.additionalId.single().id)
+        assertEquals("HER", apprec.receiver.hcp.inst.additionalId.single().type.v)
         assertEquals("8144442", apprec.receiver.hcp.inst.hcPerson.single().id)
     }
 

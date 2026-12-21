@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import no.nav.emottak.ebms.async.kafka.consumer.FailedMessageKafkaHandler
 import no.nav.emottak.ebms.async.kafka.consumer.asReceiverRecord
 import no.nav.emottak.ebms.async.kafka.consumer.getRecords
+import no.nav.emottak.ebms.async.persistence.repository.SkipRetryRepository
 import no.nav.emottak.ebms.async.util.EventRegistrationService
 import no.nav.emottak.ebms.model.signer
 import no.nav.emottak.ebms.validation.CPAValidationService
@@ -48,7 +49,9 @@ class RetryServiceTest {
     private lateinit var failedMessageQueue: FailedMessageKafkaHandler
     private lateinit var signalSender: suspend (EbmsDocument, List<no.nav.emottak.message.model.EmailAddress>) -> Unit
     private lateinit var retryService: RetryService
+    private lateinit var skipRetryRepository: SkipRetryRepository
     private lateinit var meterRegistry: SimpleMeterRegistry
+    private val skipUuid = Uuid.random()
 
     @BeforeEach
     fun setUp() {
@@ -56,6 +59,7 @@ class RetryServiceTest {
         cpaValidationService = mockk()
         eventRegistrationService = mockk<EventRegistrationService>()
         failedMessageQueue = mockk<FailedMessageKafkaHandler>()
+        skipRetryRepository = mockk<SkipRetryRepository>()
         meterRegistry = SimpleMeterRegistry()
         every { failedMessageQueue.meterRegistry } returns meterRegistry
         signalSender = mockk()
@@ -79,10 +83,12 @@ class RetryServiceTest {
         coEvery {
             failedMessageQueue.sendToRetryQueueOutgoing(any(), any(), any())
         } just runs
+        coEvery { skipRetryRepository.getAll() } returns listOf(skipUuid.toString())
         retryService = RetryService(
             cpaValidationService,
             eventRegistrationService,
             failedMessageQueue,
+            skipRetryRepository,
             signalSender
         )
     }
@@ -108,63 +114,79 @@ class RetryServiceTest {
 
     @Test
     fun `decideRetry returns TTL_EXPIRED when ttl is in past`() {
+        val requestId = Uuid.random().toString()
         val past = Instant.now().minusSeconds(10)
-        val (decision, reason) = retryService.decideRetry(ttl = past, retriedAlready = 0, maxRetries = 5)
+        val (decision, reason) = retryService.decideRetry(requestId, ttl = past, retriedAlready = 0, maxRetries = 5)
         assertEquals(RetryService.RetryDecision.TTL_EXPIRED, decision)
         assertTrue(reason.contains("TimeToLive expired"))
     }
 
     @Test
     fun `decideRetry returns MAX_RETRIES_EXCEEDED when retriedAlready is at least maxRetries`() {
-        val (decision, reason) = retryService.decideRetry(ttl = null, retriedAlready = 3, maxRetries = 3)
+        val requestId = Uuid.random().toString()
+        val (decision, reason) = retryService.decideRetry(requestId, ttl = null, retriedAlready = 3, maxRetries = 3)
         assertEquals(RetryService.RetryDecision.MAX_RETRIES_EXCEEDED, decision)
         assertTrue(reason.contains("Retried too many times"))
     }
 
     @Test
     fun `decideRetry returns RETRY when ttl is present and not expired`() {
+        val requestId = Uuid.random().toString()
         val future = Instant.now().plusSeconds(3600)
-        val (decision, reason) = retryService.decideRetry(ttl = future, retriedAlready = 1, maxRetries = 5)
+        val (decision, reason) = retryService.decideRetry(requestId, ttl = future, retriedAlready = 1, maxRetries = 5)
         assertEquals(RetryService.RetryDecision.RETRY, decision)
         assertTrue(reason.contains("Within ebXML TimeToLive"))
     }
 
     @Test
     fun `decideRetry returns RETRY when ttl is null and retried less than max`() {
-        val (decision, reason) = retryService.decideRetry(ttl = null, retriedAlready = 0, maxRetries = 5)
+        val requestId = Uuid.random().toString()
+        val (decision, reason) = retryService.decideRetry(requestId, ttl = null, retriedAlready = 0, maxRetries = 5)
         assertEquals(RetryService.RetryDecision.RETRY, decision)
         assertTrue(reason.contains("No ebXML TimeToLive"))
     }
 
     @Test
     fun `decideRetry returns NO_RETRY when exception is unrecoverable`() {
+        val requestId = Uuid.random().toString()
         val unrecoverable = EbmsException("Dekryptering feilet", recoverable = false)
-        val (decision, reason) = retryService.decideRetry(ttl = null, retriedAlready = 0, maxRetries = 5, throwable = unrecoverable)
+        val (decision, reason) = retryService.decideRetry(requestId, ttl = null, retriedAlready = 0, maxRetries = 5, throwable = unrecoverable)
         assertEquals(RetryService.RetryDecision.NO_RETRY, decision)
         assertTrue(reason.contains("EbmsException"))
     }
 
     @Test
     fun `decideRetry returns NO_RETRY for unrecoverable exception even when ttl is valid and retries remain`() {
+        val requestId = Uuid.random().toString()
         val future = Instant.now().plusSeconds(3600)
         val unrecoverable = EbmsException("Dekryptering feilet", recoverable = false)
-        val (decision, _) = retryService.decideRetry(ttl = future, retriedAlready = 0, maxRetries = 5, throwable = unrecoverable)
+        val (decision, _) = retryService.decideRetry(requestId, ttl = future, retriedAlready = 0, maxRetries = 5, throwable = unrecoverable)
         assertEquals(RetryService.RetryDecision.NO_RETRY, decision)
     }
 
     @Test
     fun `decideRetry returns NO_RETRY for expired signing certificate`() {
+        val requestId = Uuid.random().toString()
         val future = Instant.now().plusSeconds(3600)
         val expired = CertificateValidationException("Sertifikat utløpt", recoverable = false)
-        val (decision, _) = retryService.decideRetry(ttl = future, retriedAlready = 0, maxRetries = 5, throwable = expired)
+        val (decision, _) = retryService.decideRetry(requestId, ttl = future, retriedAlready = 0, maxRetries = 5, throwable = expired)
         assertEquals(RetryService.RetryDecision.NO_RETRY, decision)
     }
 
     @Test
     fun `decideRetry does not return NO_RETRY for recoverable exception`() {
+        val requestId = Uuid.random().toString()
         val recoverable = EbmsException("Midlertidig feil", recoverable = true)
-        val (decision, _) = retryService.decideRetry(ttl = null, retriedAlready = 0, maxRetries = 5, throwable = recoverable)
+        val (decision, _) = retryService.decideRetry(requestId, ttl = null, retriedAlready = 0, maxRetries = 5, throwable = recoverable)
         assertEquals(RetryService.RetryDecision.RETRY, decision)
+    }
+
+    @Test
+    fun `decideRetry returns NO_RETRY for requestId to be skipped`() {
+        val recoverable = EbmsException("Midlertidig feil", recoverable = true)
+        val (decision, reason) = retryService.decideRetry(skipUuid.toString(), ttl = null, retriedAlready = 0, maxRetries = 5, throwable = recoverable)
+        assertEquals(RetryService.RetryDecision.NO_RETRY, decision)
+        assertEquals(SKIP_RETRY_MSG, reason)
     }
 
     @Test
@@ -298,6 +320,24 @@ class RetryServiceTest {
     }
 
     @Test
+    fun `incomingRetryEval should delete skipRetry-entry and register RETRY_SKIPPED to event manager when requestId in skipRetryRepository`() = runBlocking {
+        val receiverRecord = mockk<ReceiverRecord<String, ByteArray>>(relaxed = true)
+        val headers = mockk<Headers>()
+        every { receiverRecord.headers() } returns headers
+        every { headers.lastHeader("retryCount") } returns null
+        every { headers.lastHeader("senderAddress") } returns null
+
+        val payload = createPayloadMessageWithTtl(Instant.now().plusSeconds(3600)).copy(requestId = skipUuid.toString())
+        coEvery { skipRetryRepository.delete(any()) } returns true
+        coEvery { eventRegistrationService.registerRetrySkipped(any()) } just Runs
+
+        retryService.incomingRetryEval(receiverRecord, payload, EbmsException("fail"), "reason")
+
+        coVerify(exactly = 1) { skipRetryRepository.delete(payload.requestId) }
+        coVerify(exactly = 1) { eventRegistrationService.registerRetrySkipped(payload) }
+    }
+
+    @Test
     fun `outgoingRetryEval increments first-failure counter only on first failure (retryCount 0)`() = runBlocking {
         val receiverRecord = mockk<ReceiverRecord<String, ByteArray>>(relaxed = true)
         val headers = mockk<Headers>()
@@ -309,6 +349,24 @@ class RetryServiceTest {
         retryService.outgoingRetryEval(receiverRecord, payload, EbmsException("fail"), "reason")
 
         assertEquals(1.0, firstFailureCount("outgoing"))
+    }
+
+    @Test
+    fun `outgoingRetryEval should delete skipRetry-entry and register RETRY_SKIPPED to event manager when requestId in skipRetryRepository`() = runBlocking {
+        val receiverRecord = mockk<ReceiverRecord<String, ByteArray>>(relaxed = true)
+        val headers = mockk<Headers>()
+        every { receiverRecord.headers() } returns headers
+        every { headers.lastHeader("retryCount") } returns null
+        every { headers.lastHeader("senderAddress") } returns null
+
+        val payload = createPayloadMessageWithTtl(Instant.now().plusSeconds(3600)).copy(requestId = skipUuid.toString())
+        coEvery { skipRetryRepository.delete(any()) } returns true
+        coEvery { eventRegistrationService.registerRetrySkipped(any()) } just Runs
+
+        retryService.outgoingRetryEval(receiverRecord, payload, EbmsException("fail"), "reason")
+
+        coVerify(exactly = 1) { skipRetryRepository.delete(payload.requestId) }
+        coVerify(exactly = 1) { eventRegistrationService.registerRetrySkipped(payload) }
     }
 
     private fun createPayloadMessageWithTtl(ttl: Instant?) = PayloadMessage(
