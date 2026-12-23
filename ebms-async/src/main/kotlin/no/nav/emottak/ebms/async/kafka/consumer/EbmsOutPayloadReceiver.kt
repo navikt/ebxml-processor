@@ -18,12 +18,14 @@ import no.nav.emottak.utils.config.Kafka
 import no.nav.emottak.utils.serialization.LENIENT_JSON_PARSER
 import org.apache.kafka.common.serialization.ByteArrayDeserializer
 import org.apache.kafka.common.serialization.StringDeserializer
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 suspend fun startEbmsOutPayloadReceiver(
     topic: String,
     kafka: Kafka,
-    payloadMessageService: PayloadMessageService
+    payloadMessageService: PayloadMessageService,
+    pollTimeout: Duration = 10.seconds
 ) {
     log.info("Starting EbmsOutPayload receiver on topic $topic")
     val receiverSettings: ReceiverSettings<String, ByteArray> =
@@ -34,7 +36,7 @@ suspend fun startEbmsOutPayloadReceiver(
             groupId = "${kafka.groupId}-ebms-out-payload",
             autoOffsetReset = AutoOffsetReset.Latest,
             commitStrategy = CommitStrategy.ByTime(5.seconds),
-            pollTimeout = 10.seconds,
+            pollTimeout = pollTimeout,
             properties = kafka.toProperties()
         )
 
