@@ -12,12 +12,14 @@ import no.nav.emottak.ebms.async.util.withKafkaLoggingContext
 import no.nav.emottak.utils.config.Kafka
 import org.apache.kafka.common.serialization.ByteArrayDeserializer
 import org.apache.kafka.common.serialization.StringDeserializer
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 suspend fun startPayloadReceiver(
     topic: String,
     kafka: Kafka,
-    messageFilterService: MessageFilterService
+    messageFilterService: MessageFilterService,
+    pollTimeout: Duration = 10.seconds
 ) {
     log.info("Starting payload message receiver on topic $topic")
     val receiverSettings: ReceiverSettings<String, ByteArray> =
@@ -27,7 +29,7 @@ suspend fun startPayloadReceiver(
             valueDeserializer = ByteArrayDeserializer(),
             groupId = kafka.groupId,
             autoOffsetReset = AutoOffsetReset.Latest,
-            pollTimeout = 10.seconds,
+            pollTimeout = pollTimeout,
             properties = kafka.toProperties()
         )
 
