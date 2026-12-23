@@ -90,7 +90,7 @@ class RetryConsumerTest {
             }
             assertEquals(2, processed.size)
             val polls = observer.polls.get()
-            delay(350)
+            delay(350.milliseconds)
             assertTrue(observer.polls.get() > polls)
             assertEquals(2, processed.size)
             owner.consume(20) { processed.add(it.key()) }
@@ -119,7 +119,7 @@ class RetryConsumerTest {
             }
             entered.await()
             val polls = observer.polls.get()
-            delay(350)
+            delay(350.milliseconds)
             assertTrue(observer.polls.get() > polls)
             assertEquals(0, observer.commits.get())
             release.complete(Unit)
@@ -187,8 +187,8 @@ class RetryConsumerTest {
             } finally {
                 competing.cancelAndJoin()
             }
-            withTimeout(30_000) {
-                while (observer.assignments.get() != 2) delay(50)
+            withTimeout(30_000.milliseconds) {
+                while (observer.assignments.get() != 2) delay(50.milliseconds)
             }
             val processed = ConcurrentLinkedQueue<String>()
             owner.consume(20) { processed.add(it.key()) }
@@ -340,7 +340,7 @@ class RetryConsumerTest {
         val owner = RetryConsumer(topic, { observer }, { true })
         val job = launch(Dispatchers.IO) { owner.run() }
         try {
-            withTimeout(60_000) { block(owner, observer) }
+            withTimeout(60_000.milliseconds) { block(owner, observer) }
         } finally {
             job.cancelAndJoin()
         }
