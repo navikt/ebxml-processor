@@ -229,7 +229,7 @@ class RetryConsumerTest {
     fun `all main receivers continue processing across scale up and down with pending work`() = runBlocking {
         val pollTimeout = 100.milliseconds
         for (kind in 0..2) {
-            withTimeout(120_000) {
+            withTimeout(120_000.milliseconds) {
                 val topic = "main-${UUID.randomUUID()}"
                 KafkaTestContainer.createTopic(topic, partitions = 3)
                 val kafka = config().kafka.copy(bootstrapServers = KafkaTestContainer.bootstrapServers, groupId = UUID.randomUUID().toString())
@@ -276,25 +276,25 @@ class RetryConsumerTest {
                     producer().use { producer ->
                         while (!(0..2).all { "warm-$it" in seen }) {
                             repeat(3) { producer.send(ProducerRecord(topic, it, "warm-$it", value)).get() }
-                            delay(200)
+                            delay(200.milliseconds)
                         }
                         AdminClient.create(mapOf("bootstrap.servers" to KafkaTestContainer.bootstrapServers)).use { admin ->
                             while (admin.listConsumerGroupOffsets(group).partitionsToOffsetAndMetadata().get(5, TimeUnit.SECONDS).size < 3) {
-                                delay(100)
+                                delay(100.milliseconds)
                             }
                         }
                         producer.send(ProducerRecord(topic, 0, "blocked", value)).get()
                         entered.await()
                         jobs.add(receiver())
-                        delay(500)
+                        delay(500.milliseconds)
                         release.complete(Unit)
                         repeat(12) { producer.send(ProducerRecord(topic, it % 3, "before-$it", value)).get() }
-                        while (!(0..11).all { "before-$it" in seen }) delay(100)
+                        while (!(0..11).all { "before-$it" in seen }) delay(100.milliseconds)
                         jobs.removeLast().cancelAndJoin()
                         jobs.add(receiver())
                         jobs.add(receiver())
                         repeat(12) { producer.send(ProducerRecord(topic, it % 3, "after-$it", value)).get() }
-                        while (!(0..11).all { "after-$it" in seen }) delay(100)
+                        while (!(0..11).all { "after-$it" in seen }) delay(100.milliseconds)
                     }
                     assertTrue("blocked" in seen)
                     assertTrue(jobs.all { it.isActive })
