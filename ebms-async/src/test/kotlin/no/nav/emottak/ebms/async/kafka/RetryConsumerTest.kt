@@ -54,6 +54,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class RetryConsumerTest {
@@ -226,6 +227,7 @@ class RetryConsumerTest {
 
     @Test
     fun `all main receivers continue processing across scale up and down with pending work`() = runBlocking {
+        val pollTimeout = 100.milliseconds
         for (kind in 0..2) {
             withTimeout(120_000) {
                 val topic = "main-${UUID.randomUUID()}"
@@ -246,11 +248,15 @@ class RetryConsumerTest {
                     if (kind == 2) {
                         val service = mockk<PayloadMessageService>()
                         coEvery { service.processOutboundResponse(any(), any()) } coAnswers { handle(firstArg()) }
-                        startEbmsOutPayloadReceiver(topic, kafka, service)
+                        startEbmsOutPayloadReceiver(topic, kafka, service, pollTimeout = pollTimeout)
                     } else {
                         val service = mockk<MessageFilterService>()
                         coEvery { service.filterMessage(any()) } coAnswers { handle(firstArg()) }
-                        if (kind == 0) startPayloadReceiver(topic, kafka, service) else startSignalReceiver(topic, kafka, service)
+                        if (kind == 0) {
+                            startPayloadReceiver(topic, kafka, service, pollTimeout = pollTimeout)
+                        } else {
+                            startSignalReceiver(topic, kafka, service, pollTimeout = pollTimeout)
+                        }
                     }
                 }
                 val party = Party(listOf(PartyId("HER", "123")), "test")
