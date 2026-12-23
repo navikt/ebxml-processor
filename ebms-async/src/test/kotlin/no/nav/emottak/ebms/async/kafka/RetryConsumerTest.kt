@@ -227,6 +227,8 @@ class RetryConsumerTest {
 
     @Test
     fun `all main receivers continue processing across scale up and down with pending work`() = runBlocking {
+        // Bevisst kortere enn standardverdien på 10 sekunder i produksjon, for en raskere test.
+        // Testen dekker derfor ikke commits som venter lenge på en pågående poll under rebalansering.
         val pollTimeout = 100.milliseconds
         for (kind in 0..2) {
             withTimeout(120_000.milliseconds) {
