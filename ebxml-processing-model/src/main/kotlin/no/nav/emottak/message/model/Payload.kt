@@ -72,7 +72,9 @@ data class ValidationRequest(
     val conversationId: String,
     val cpaId: String,
     val addressing: Addressing,
-    val refToMessageId: String? = null
+    val refToMessageId: String? = null,
+    // Supplied by the provider only after verifying the envelope signature and its attachments.
+    val verifiedEnvelopeCertificate: ByteArray? = null
 )
 
 @Serializable

@@ -13,6 +13,7 @@ import no.nav.emottak.message.model.ErrorCode
 import no.nav.emottak.message.model.Feil
 import no.nav.emottak.message.model.MessagingCharacteristicsRequest
 import no.nav.emottak.message.model.MessagingCharacteristicsResponse
+import no.nav.emottak.message.model.PayloadMessage
 import no.nav.emottak.message.model.ValidationRequest
 import no.nav.emottak.message.model.ValidationResult
 import org.slf4j.LoggerFactory
@@ -25,14 +26,20 @@ open class CPAValidationService(
     private val clock: Clock = Clock.systemUTC()
 ) {
 
-    suspend fun validateIncomingMessage(message: EbmsMessage, checkSignature: Boolean = true): ValidationResult =
-        getValidationResult(IN, message).also {
-            validateResult(
-                validationResult = it,
-                message = message,
-                checkSignature = checkSignature
-            )
+    suspend fun validateIncomingMessage(message: EbmsMessage, checkSignature: Boolean = true): ValidationResult {
+        try {
+            return validateResult(getValidationResult(IN, message), message, checkSignature)
+        } catch (e: EbmsException) {
+            if (!checkSignature || message !is PayloadMessage ||
+                e.feil.none { it.code == ErrorCode.DELIVERY_FAILURE || it.code == ErrorCode.SECURITY_FAILURE }
+            ) {
+                throw e
+            }
+            val certificate = SignaturValidator.validateEnvelope(message.document!!, listOf(message.payload), clock)
+            log.info("Retrying CPA validation with verified envelope certificate for {}", message.requestId)
+            return validateResult(getValidationResult(IN, message, certificate), message, checkSignature = true)
         }
+    }
 
     suspend fun validateOutgoingMessage(message: EbmsMessage): ValidationResult =
         getValidationResult(OUT, message).also {
@@ -64,14 +71,19 @@ open class CPAValidationService(
         )
     }
 
-    suspend fun getValidationResult(direction: Direction, message: EbmsMessage): ValidationResult {
+    suspend fun getValidationResult(
+        direction: Direction,
+        message: EbmsMessage,
+        verifiedEnvelopeCertificate: ByteArray? = null
+    ): ValidationResult {
         val validationRequest = ValidationRequest(
             direction,
             message.messageId,
             message.conversationId,
             message.cpaId,
             message.addressing,
-            message.refToMessageId
+            message.refToMessageId,
+            verifiedEnvelopeCertificate
         )
         val validationResult = withContext(Dispatchers.IO) {
             httpClient.postValidate(message.requestId, validationRequest)
