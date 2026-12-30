@@ -120,16 +120,14 @@ class SkipRetryMessagesTest : DescribeSpec({
             }
         }
 
-        // TODO: Fjern .config(enabled = false) når roller i yaml-filene har blitt rullet ut i dev og prod:
-        it("Should return 403 Forbidden if required role is not present (POST)").config(enabled = false) {
+        it("Should return 403 Forbidden if required role is not present (POST)") {
             withTestApp { httpClient ->
                 val httpResponse = httpClient.postWithAuth(ENDPOINT, getToken, role = "invalid-role")
                 httpResponse.status shouldBe HttpStatusCode.Forbidden
             }
         }
 
-        // TODO: Fjern .config(enabled = false) når roller i yaml-filene har blitt rullet ut i dev og prod:
-        it("Should return 403 Forbidden if required role is not present (GET)").config(enabled = false) {
+        it("Should return 403 Forbidden if required role is not present (GET)") {
             withTestApp { httpClient ->
                 val httpResponse = httpClient.getWithAuth(ENDPOINT, getToken, role = "invalid-role")
                 httpResponse.status shouldBe HttpStatusCode.Forbidden

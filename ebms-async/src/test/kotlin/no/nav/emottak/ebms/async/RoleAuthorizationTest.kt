@@ -24,12 +24,9 @@ import no.nav.security.mock.oauth2.MockOAuth2Server
 import no.nav.security.token.support.v3.IssuerConfig
 import no.nav.security.token.support.v3.TokenSupportConfig
 import no.nav.security.token.support.v3.tokenValidationSupport
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 
-// TODO: Fjern @Disabled når roller i yaml-filene har blitt rullet ut i dev og prod:
-@Disabled
 class RoleAuthorizationTest {
     private val payloadRepository = mockk<PayloadRepository>()
     private val skipRetryRepository = mockk<SkipRetryRepository>()
