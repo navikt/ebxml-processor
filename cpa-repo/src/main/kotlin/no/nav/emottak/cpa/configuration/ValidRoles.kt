@@ -2,6 +2,7 @@ package no.nav.emottak.cpa.configuration
 
 import com.sksamuel.hoplite.ConfigLoaderBuilder
 import com.sksamuel.hoplite.addResourceSource
+import no.nav.emottak.message.ebxml.EbXMLConstants.EBMS_SERVICE_URI
 import no.nav.emottak.message.model.Direction
 
 data class RoleMapping(
@@ -17,6 +18,8 @@ data class ValidRolesConfig(
 )
 
 class ValidRoles(private val mappings: List<RoleMapping>) {
+    val services: List<String> = mappings.map { it.service }.filter { it != EBMS_SERVICE_URI }.distinct().sorted()
+
     private val outgoing: Map<Pair<String, String>, RoleMapping> =
         mappings.filter { it.direction == Direction.OUT }
             .groupBy { it.service to it.action }

@@ -30,6 +30,9 @@ open class SecurityException(
     cause = exception
 )
 
+class HerServicePermissionDeniedException(val herId: Long, val service: String) :
+    CpaValidationException("HER $herId mangler tilgang til service $service", recoverable = true)
+
 open class PartnerNotFoundException(
     message: String,
     exception: java.lang.Exception? = null

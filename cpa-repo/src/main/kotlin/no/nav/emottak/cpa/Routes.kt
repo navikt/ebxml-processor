@@ -589,7 +589,7 @@ fun Route.validateCpa(
     }
 }
 
-private fun ValidationRequest.isSignalMessage(): Boolean = this.addressing.service == EBMS_SERVICE_URI &&
+internal fun ValidationRequest.isSignalMessage(): Boolean = this.addressing.service == EBMS_SERVICE_URI &&
     (this.addressing.action == MESSAGE_ERROR_ACTION || this.addressing.action == ACKNOWLEDGMENT_ACTION)
 
 private fun updateLastUsed(cpaRepository: CPARepository, lastUsed: Instant?, validateRequest: ValidationRequest) {
