@@ -75,7 +75,6 @@ class PayloadMessageForwardingServiceTest {
             cpaAddressing = payloadMessage.addressing,
             receiverHttpEndpoint = receiverHttpEndpoint
         )
-        coEvery { cpaValidationService.getMessageCharacteristicsType(any()) } returns createMessageCharacteristicsResponse()
         coEvery { processingService.proccessSyncOut(any(), any()) } answers { firstArg() }
     }
 

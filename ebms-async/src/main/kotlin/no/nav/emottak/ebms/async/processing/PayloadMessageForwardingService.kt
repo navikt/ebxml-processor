@@ -31,7 +31,6 @@ import no.nav.emottak.utils.common.parseOrGenerateUuid
 import no.nav.emottak.utils.kafka.model.EventDataType
 import no.nav.emottak.utils.kafka.model.EventType
 import org.apache.kafka.common.header.Header
-import org.oasis_open.committees.ebxml_cppa.schema.cpp_cpa_2_0.PerMessageCharacteristicsType
 import org.oasis_open.committees.ebxml_msg.schema.msg_header_2_0.MessageHeader
 import kotlin.uuid.Uuid
 
@@ -112,20 +111,13 @@ class PayloadMessageForwardingService(
         if (validationResult.latestCpa != null) {
             payloadMessage = payloadMessage.copy(cpaId = validationResult.latestCpa!!)
         }
-        val (duplicateElimination, ackRequested, ackSignatureRequested) = with(cpaValidationService.getMessageCharacteristicsType(payloadMessage)) {
-            Triple(
-                this.duplicateElimination != PerMessageCharacteristicsType.NEVER,
-                this.ackRequested != PerMessageCharacteristicsType.NEVER,
-                this.ackSignatureRequested != PerMessageCharacteristicsType.NEVER
-            )
-        } // TODO henting av messagingcharacteristics vil feile i CPA-løs behandling
 
         val processedMessage = processingService.proccessSyncOut(
             payloadMessage.copy(
                 addressing = validationResult.cpaAddressing!!,
-                duplicateElimination = duplicateElimination,
-                ackRequested = ackRequested,
-                ackSignatureRequested = ackSignatureRequested
+                duplicateElimination = validationResult.messagingCharacteristics.isDuplicateElimination(),
+                ackRequested = validationResult.messagingCharacteristics.isAckRequested(),
+                ackSignatureRequested = validationResult.messagingCharacteristics.isAckSignatureRequested()
             ),
             validationResult.payloadProcessing
         )

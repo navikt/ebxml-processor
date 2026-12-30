@@ -22,7 +22,14 @@ class MessageReceivedRepository(private val database: Database) {
 
     private fun updateOrInsert(ebmsPayloadMessage: PayloadMessage, acknowledged: Boolean): String {
         transaction(database.db) {
-            MessageReceivedTable.upsert(MessageReceivedTable.referenceId) {
+            MessageReceivedTable.upsert(
+                MessageReceivedTable.referenceId,
+                onUpdateExclude = if (acknowledged) {
+                    listOf(MessageReceivedTable.receivedAt)
+                } else {
+                    listOf(MessageReceivedTable.receivedAt, MessageReceivedTable.acknowledged)
+                }
+            ) {
                 it[referenceId] = Uuid.parse(ebmsPayloadMessage.requestId)
                 it[conversationId] = ebmsPayloadMessage.conversationId
                 it[messageId] = ebmsPayloadMessage.messageId

@@ -43,8 +43,6 @@ import no.nav.emottak.message.model.Direction
 import no.nav.emottak.message.model.EmailAddress
 import no.nav.emottak.message.model.ErrorCode
 import no.nav.emottak.message.model.Feil
-import no.nav.emottak.message.model.MessagingCharacteristicsRequest
-import no.nav.emottak.message.model.MessagingCharacteristicsResponse
 import no.nav.emottak.message.model.PayloadProcessing
 import no.nav.emottak.message.model.SignatureDetails
 import no.nav.emottak.message.model.SignatureDetailsRequest
@@ -56,7 +54,6 @@ import no.nav.emottak.util.decodeBase64
 import no.nav.emottak.util.isMoreThanXMinutesAgo
 import no.nav.emottak.util.marker
 import no.nav.emottak.utils.common.model.Addressing
-import no.nav.emottak.utils.common.model.EbmsProcessing
 import no.nav.emottak.utils.environment.getEnvVar
 import no.nav.emottak.utils.kafka.model.EventDataType
 import no.nav.emottak.utils.kafka.model.EventType
@@ -357,7 +354,6 @@ suspend fun AdresseregisterValidator.validateWithAR(
         val allPurposeEdiEndpoint =
             EmailAddress(getEdiAddress(toHerId) ?: "", EndpointTypeType.ALL_PURPOSE)
         return ValidationResult(
-            EbmsProcessing(),
             PayloadProcessing(
                 validSignatureDetails,
                 decodeBase64(
@@ -522,7 +518,6 @@ fun Route.validateCpa(
         call.respond(
             HttpStatusCode.OK,
             ValidationResult(
-                EbmsProcessing(),
                 PayloadProcessing(
                     signingCertificate,
                     encryptionCertificate,
@@ -537,7 +532,12 @@ fun Route.validateCpa(
                 this.runCatching { partnerRepository.findPartnerId(cpa.cpaid) }.getOrNull(),
                 cpaAddressing = validateRequest.addressing,
                 receiverHttpEndpoint = toParty.getReceiveHttpEndpoint(validateRequest),
-                latestCpa = cpa.cpaid
+                latestCpa = cpa.cpaid,
+                messagingCharacteristics = fromParty.getMessagingCharacteristics(
+                    validateRequest.addressing.from.role,
+                    validateRequest.addressing.service,
+                    validateRequest.addressing.action
+                )
             )
         )
 
@@ -673,29 +673,6 @@ fun Route.getSigningCertificate(
         call.respond(HttpStatusCode.BadRequest, ex.localizedMessage)
     }
 }
-
-fun Route.getMessagingCharacteristics(cpaRepository: CPARepository) =
-    post("/cpa/messagingCharacteristics") {
-        val request = call.receive(MessagingCharacteristicsRequest::class)
-
-        val cpa = cpaRepository.findCpa(request.cpaId) ?: throw NotFoundException("CPA not found for ID ${request.cpaId}")
-        val fromParty = cpa.getValidPartyInfosSender(request.service, request.action).firstOrNull()
-            ?: throw BadRequestException("Fant ikke gyldig fromParty for service ${request.service} og action ${request.action}")
-        val deliveryChannel = runCatching {
-            fromParty.getSendDeliveryChannel(request.role, request.service, request.action)
-        }.onFailure {
-            throw BadRequestException("Fant ingen gyldig delivery channel for role ${request.role}, service ${request.service} og action ${request.action}")
-        }.getOrThrow()
-
-        val response = MessagingCharacteristicsResponse(
-            requestId = request.requestId,
-            ackRequested = deliveryChannel.messagingCharacteristics.ackRequested,
-            ackSignatureRequested = deliveryChannel.messagingCharacteristics.ackSignatureRequested,
-            duplicateElimination = deliveryChannel.messagingCharacteristics.duplicateElimination
-        )
-
-        call.respond(response)
-    }
 
 fun Route.getAdresseregisterData(adresseregisterValidator: AdresseregisterValidator) =
     get("/cpa/adresseregister/her/{$HER_ID}") {
