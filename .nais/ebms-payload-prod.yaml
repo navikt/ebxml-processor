@@ -64,6 +64,12 @@ spec:
   kafka:
     pool: nav-prod
   webproxy: true
+  envFrom:
+    - secret: ebms-payload-secrets
+    - configmap: ebms-payload-config
+  filesFrom:
+    - secret: ebms-payload-commfides-unid
+      mountPath: /var/run/secrets/ebms-payload-commfides-unid
   env:
     - name: VIRKSOMHETSSERTIFIKAT_PATH
       value: /secret/virksomhetssertifikat/prod/Arbeids-og-velferdsetaten
