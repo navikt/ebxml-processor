@@ -54,6 +54,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class RetryConsumerTest {
@@ -89,7 +90,7 @@ class RetryConsumerTest {
             }
             assertEquals(2, processed.size)
             val polls = observer.polls.get()
-            delay(350)
+            delay(350.milliseconds)
             assertTrue(observer.polls.get() > polls)
             assertEquals(2, processed.size)
             owner.consume(20) { processed.add(it.key()) }
@@ -118,7 +119,7 @@ class RetryConsumerTest {
             }
             entered.await()
             val polls = observer.polls.get()
-            delay(350)
+            delay(350.milliseconds)
             assertTrue(observer.polls.get() > polls)
             assertEquals(0, observer.commits.get())
             release.complete(Unit)
@@ -186,8 +187,8 @@ class RetryConsumerTest {
             } finally {
                 competing.cancelAndJoin()
             }
-            withTimeout(30_000) {
-                while (observer.assignments.get() != 2) delay(50)
+            withTimeout(30_000.milliseconds) {
+                while (observer.assignments.get() != 2) delay(50.milliseconds)
             }
             val processed = ConcurrentLinkedQueue<String>()
             owner.consume(20) { processed.add(it.key()) }
@@ -226,8 +227,11 @@ class RetryConsumerTest {
 
     @Test
     fun `all main receivers continue processing across scale up and down with pending work`() = runBlocking {
+        // Bevisst kortere enn standardverdien på 10 sekunder i produksjon, for en raskere test.
+        // Testen dekker derfor ikke commits som venter lenge på en pågående poll under rebalansering.
+        val pollTimeout = 100.milliseconds
         for (kind in 0..2) {
-            withTimeout(120_000) {
+            withTimeout(120_000.milliseconds) {
                 val topic = "main-${UUID.randomUUID()}"
                 KafkaTestContainer.createTopic(topic, partitions = 3)
                 val kafka = config().kafka.copy(bootstrapServers = KafkaTestContainer.bootstrapServers, groupId = UUID.randomUUID().toString())
@@ -246,11 +250,15 @@ class RetryConsumerTest {
                     if (kind == 2) {
                         val service = mockk<PayloadMessageService>()
                         coEvery { service.processOutboundResponse(any(), any()) } coAnswers { handle(firstArg()) }
-                        startEbmsOutPayloadReceiver(topic, kafka, service)
+                        startEbmsOutPayloadReceiver(topic, kafka, service, pollTimeout = pollTimeout)
                     } else {
                         val service = mockk<MessageFilterService>()
                         coEvery { service.filterMessage(any()) } coAnswers { handle(firstArg()) }
-                        if (kind == 0) startPayloadReceiver(topic, kafka, service) else startSignalReceiver(topic, kafka, service)
+                        if (kind == 0) {
+                            startPayloadReceiver(topic, kafka, service, pollTimeout = pollTimeout)
+                        } else {
+                            startSignalReceiver(topic, kafka, service, pollTimeout = pollTimeout)
+                        }
                     }
                 }
                 val party = Party(listOf(PartyId("HER", "123")), "test")
@@ -270,25 +278,25 @@ class RetryConsumerTest {
                     producer().use { producer ->
                         while (!(0..2).all { "warm-$it" in seen }) {
                             repeat(3) { producer.send(ProducerRecord(topic, it, "warm-$it", value)).get() }
-                            delay(200)
+                            delay(200.milliseconds)
                         }
                         AdminClient.create(mapOf("bootstrap.servers" to KafkaTestContainer.bootstrapServers)).use { admin ->
                             while (admin.listConsumerGroupOffsets(group).partitionsToOffsetAndMetadata().get(5, TimeUnit.SECONDS).size < 3) {
-                                delay(100)
+                                delay(100.milliseconds)
                             }
                         }
                         producer.send(ProducerRecord(topic, 0, "blocked", value)).get()
                         entered.await()
                         jobs.add(receiver())
-                        delay(500)
+                        delay(500.milliseconds)
                         release.complete(Unit)
                         repeat(12) { producer.send(ProducerRecord(topic, it % 3, "before-$it", value)).get() }
-                        while (!(0..11).all { "before-$it" in seen }) delay(100)
+                        while (!(0..11).all { "before-$it" in seen }) delay(100.milliseconds)
                         jobs.removeLast().cancelAndJoin()
                         jobs.add(receiver())
                         jobs.add(receiver())
                         repeat(12) { producer.send(ProducerRecord(topic, it % 3, "after-$it", value)).get() }
-                        while (!(0..11).all { "after-$it" in seen }) delay(100)
+                        while (!(0..11).all { "after-$it" in seen }) delay(100.milliseconds)
                     }
                     assertTrue("blocked" in seen)
                     assertTrue(jobs.all { it.isActive })
@@ -334,7 +342,7 @@ class RetryConsumerTest {
         val owner = RetryConsumer(topic, { observer }, { true })
         val job = launch(Dispatchers.IO) { owner.run() }
         try {
-            withTimeout(60_000) { block(owner, observer) }
+            withTimeout(60_000.milliseconds) { block(owner, observer) }
         } finally {
             job.cancelAndJoin()
         }
